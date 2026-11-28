@@ -216,6 +216,11 @@ the option is unchanged. With `--same-instance-as`, also pass
 `observed_at` is equal to or earlier than the baseline (including fractional
 seconds up to nanosecond precision). This tests ordering between the two saved
 wall-clock values, not sample age, elapsed time, or counter monotonicity.
+To prevent publishing a sample that would fail comparison because a counter
+decreased, add `--require-nondecreasing-counters` with `--same-instance-as`.
+Equal counters are valid. The check can be used with `--require-forward-time`;
+either violation exits `1` without creating the output file. This does not
+require activity or change the recorded statistics.
 
 ### Collector/comparator command-line regression
 

@@ -186,6 +186,42 @@ class ObservationPipelineTests(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout), (1, ""))
                 self.assertIn(message, result.stderr)
 
+    def test_capture_counter_gate_rejects_regressions_before_publication(self):
+        before = sample()
+        before["http"]["concurrency_rejected_total"] = 10
+        before["submit"]["accepted_cached_retry_total"] = (1 << 64) - 2
+        self.capture("before.json", before)
+        original = (self.work / "before.json").read_bytes()
+        flag = "--require-nondecreasing-counters"
+        self.responses.put(json.dumps(before).encode())
+        missing = self.run_cli("capture_stats.py", self.address, "invalid.json", flag)
+        self.assertEqual((missing.returncode, missing.stdout), (2, ""))
+        self.assertIn("requires --same-instance-as", missing.stderr)
+        self.assertEqual(self.responses.qsize(), 1)
+        capture = (self.address, "after.json", "--same-instance-as", "before.json", flag)
+        same = self.run_cli("capture_stats.py", *capture)
+        self.assertEqual((same.returncode, same.stderr), (0, ""), same.stderr)
+        self.assertEqual(json.loads((self.work / "after.json").read_bytes()), before)
+        (self.work / "after.json").unlink()
+        for group, field in (("http", "concurrency_rejected_total"),
+                             ("submit", "accepted_cached_retry_total")):
+            with self.subTest(group=group):
+                after = copy.deepcopy(before)
+                after["observed_at"] = "2026-11-19T00:01:01.000000001Z"
+                after[group][field] -= 1
+                self.responses.put(json.dumps(after).encode())
+                rejected = self.run_cli("capture_stats.py", *capture, "--require-forward-time")
+                self.assertEqual((rejected.returncode, rejected.stdout), (1, ""))
+                self.assertIn(f"counter decreased ({group}.{field}:", rejected.stderr)
+                self.assertEqual(list(self.work.iterdir()), [self.work / "before.json"])
+                self.assertEqual((self.work / "before.json").read_bytes(), original)
+        after = copy.deepcopy(before)
+        after["submit"]["accepted_cached_retry_total"] += 1
+        self.responses.put(json.dumps(after).encode())
+        ok = self.run_cli("capture_stats.py", *capture)
+        self.assertEqual((ok.returncode, ok.stderr), (0, ""), ok.stderr)
+        self.assertEqual(json.loads((self.work / "after.json").read_bytes()), after)
+
     def test_comparison_output_is_atomic_no_clobber_and_validated_first(self):
         before, after = sample(), sample()
         after["http"]["concurrency_rejected_total"] = 7

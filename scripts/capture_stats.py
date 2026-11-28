@@ -75,6 +75,21 @@ def require_same_instance(before, after):
         raise ValueError("instance creation metadata changed")
 
 
+def counter_deltas(before, after):
+    """Compare exact v1 counters after both samples and their identity are validated."""
+    groups = {}
+    for group in ("submit", "http"):
+        delta = {}
+        for field, old in before[group].items():
+            new = after[group][field]
+            if new < old:
+                raise ValueError(f"counter decreased ({group}.{field}: {old} -> {new}); "
+                                 "wrap, reset or sample ordering invalidates delta")
+            delta[field] = new - old
+        groups[group + "_delta"] = delta
+    return groups
+
+
 def observed_time_key(stamp):
     """Sort validated v1 UTC timestamps without dropping nanoseconds."""
     seconds, _, fraction = stamp[:-1].partition(".")
@@ -154,7 +169,9 @@ def fetch_time_limit(seconds):
 
 
 def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
-            require_forward_time=False):
+            require_forward_time=False, require_nondecreasing_counters=False):
+    if require_nondecreasing_counters and same_instance_as is None:
+        raise ValueError("nondecreasing counters require a baseline snapshot")
     if require_forward_time and same_instance_as is None:
         raise ValueError("forward observation time requires a baseline snapshot")
     base = loopback_base(address)
@@ -174,6 +191,8 @@ def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
         if (require_forward_time
                 and observed_time_key(value["observed_at"]) <= observed_time_key(baseline["observed_at"])):
             raise ValueError("captured observed_at must be strictly later than baseline observed_at")
+        if require_nondecreasing_counters:
+            counter_deltas(baseline, value)
     save_new_snapshot(destination, value)
 
 
@@ -185,14 +204,19 @@ def main(argv=None):
                         help="publish only if the returned instance matches this saved snapshot")
     parser.add_argument("--require-forward-time", action="store_true",
                         help="require observed_at to advance relative to --same-instance-as")
+    parser.add_argument("--require-nondecreasing-counters", action="store_true",
+                        help="reject any counter below its value in --same-instance-as")
     parser.add_argument("--fetch-deadline", type=parse_fetch_deadline, metavar="SECONDS",
                         help="optional POSIX wall-clock limit for the fetch, 0.001 to 60 seconds")
     args = parser.parse_args(argv)
     if args.require_forward_time and args.same_instance_as is None:
         parser.error("--require-forward-time requires --same-instance-as")
+    if args.require_nondecreasing_counters and args.same_instance_as is None:
+        parser.error("--require-nondecreasing-counters requires --same-instance-as")
     try:
         capture(args.api, args.output, same_instance_as=args.same_instance_as,
-                fetch_deadline=args.fetch_deadline, require_forward_time=args.require_forward_time)
+                fetch_deadline=args.fetch_deadline, require_forward_time=args.require_forward_time,
+                require_nondecreasing_counters=args.require_nondecreasing_counters)
     except (OSError, ValueError, AssertionError, RecursionError, http.client.HTTPException) as error:
         print("statistics capture failed: " + str(error), file=sys.stderr)
         return 1

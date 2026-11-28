@@ -6,7 +6,7 @@ import datetime
 import json
 import sys
 
-from capture_stats import (observed_time_key, read_snapshot, require_same_instance,
+from capture_stats import (counter_deltas, observed_time_key, read_snapshot, require_same_instance,
                            save_new_snapshot)
 from smoke import STATS_HTTP_FIELDS, STATS_SUBMIT_FIELDS
 
@@ -64,23 +64,13 @@ def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=N
                 raise ValueError(f"observation gap is negative (recorded {gap_ns} ns)")
             if gap_ns > max_gap_ms * 1_000_000:
                 raise ValueError(f"observation gap is above {max_gap_ms} ms (recorded {gap_ns} ns)")
-    groups = {}
-    for group in ("submit", "http"):
-        delta = {}
-        for field, old in before[group].items():
-            new = after[group][field]
-            if new < old:
-                raise ValueError(f"counter decreased ({group}.{field}: {old} -> {new}); "
-                                 "wrap, reset or sample ordering invalidates delta")
-            delta[field] = new - old
-        groups[group + "_delta"] = delta
     return {
         "source_schema_version": 1,
         "instance_id": before["instance_id"],
         "created_at": before["created_at"],
         "before_observed_at": before["observed_at"],
         "after_observed_at": after["observed_at"],
-        **groups,
+        **counter_deltas(before, after),
     }
 
 
