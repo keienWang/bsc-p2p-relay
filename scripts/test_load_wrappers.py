@@ -81,13 +81,28 @@ class LoadWrapperLogTests(unittest.TestCase):
                 self.check_result("run_relay_soak.sh", 0, 0, report_kind=kind,
                                   diagnostic="does not record a successful soak occupancy result")
 
+    def test_unique_wrappers_require_evidence_for_the_selected_workload(self):
+        for mode, kind, diagnostic in (
+            ("--short", "missing_scenario", "lacks a unique-capacity scenario"),
+            ("--short", "failed_scenario", "does not record a successful unique-capacity scenario"),
+            ("--short", "valid_default", "lacks a unique-capacity scenario"),
+            ("--default-ttl", "wrong_mode", "lacks a unique-capacity scenario"),
+            ("--default-ttl", "valid_default", None),
+            ("--failure-probe", "failure_passed", "intentional failure probe unexpectedly exited zero"),
+        ):
+            with self.subTest(mode=mode, kind=kind):
+                self.check_result("run_unique_capacity.sh", 0, 0, report_kind=kind,
+                                  diagnostic=diagnostic, options=(mode,), should_pass=diagnostic is None,
+                                  report_error_status=2 if mode == "--failure-probe" else 1)
+
     def test_original_failure_takes_precedence_when_report_missing(self):
         for wrapper in ("run_relay_soak.sh", "run_unique_capacity.sh"):
             for test_status, tee_status in ((17, 0), (0, 23), (17, 23)):
                 with self.subTest(wrapper=wrapper, test=test_status, tee=tee_status):
                     self.check_result(wrapper, test_status, tee_status, report_kind="missing")
 
-    def check_result(self, wrapper, test_status, tee_status, *, report_kind="valid", diagnostic=None):
+    def check_result(self, wrapper, test_status, tee_status, *, report_kind="valid", diagnostic=None,
+                     options=(), should_pass=None, report_error_status=1):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stubs = root / "bin"
@@ -109,7 +124,33 @@ case "$1" in
             partial='"occupancy_900":{"requests":1,"passed":true}'
         fi
         case "$TEST_REPORT_KIND" in
-            valid) printf '{"harness_revision":"%s","synthetic_only":true,%s}\n' "$revision" "$metrics" > "$report";;
+            valid)
+                if [[ -n "${RELAY_UNIQUE_REPORT:-}" ]]; then
+                    for name in no_peers count_limit bytes_before_count queue_rollback_partial_coverage_retry short_ttl_expiry_and_retry concurrent_unique writer_failure_then_retry continuous_unique_short_ttl; do
+                        metrics+=',"TestUniqueCapacity/'"$name"'":{"passed":true}'
+                    done
+                fi
+                printf '{"harness_revision":"%s","synthetic_only":true,%s}\n' "$revision" "$metrics" > "$report";;
+            missing_scenario|failed_scenario|valid_default|wrong_mode|failure_passed)
+                python3 - "$report" "$TEST_REPORT_KIND" <<'FIXTURE'
+import json
+import sys
+path, kind = sys.argv[1:]
+names = ["no_peers", "count_limit", "bytes_before_count", "queue_rollback_partial_coverage_retry",
+         "short_ttl_expiry_and_retry", "concurrent_unique", "writer_failure_then_retry", "continuous_unique_short_ttl"]
+scenarios = {"TestUniqueCapacity/" + name: {"passed": True} for name in names}
+if kind == "missing_scenario":
+    del scenarios["TestUniqueCapacity/continuous_unique_short_ttl"]
+elif kind == "failed_scenario":
+    scenarios["TestUniqueCapacity/no_peers"]["passed"] = 1
+elif kind == "valid_default":
+    scenarios = {"TestUniqueCapacityDefaultTTL/default_120s_ttl": {"passed": True}}
+elif kind == "failure_passed":
+    scenarios = {"TestUniqueCapacityFailureReport/injected_500": {"passed": True}}
+with open(path, "w", encoding="utf-8") as out:
+    json.dump(dict(synthetic_only=True, harness_revision="unique-capacity-v1", passed=True, **scenarios), out)
+FIXTURE
+                ;;
             truncated) printf '{"harness_revision":' > "$report";;
             duplicate) printf '{"synthetic_only":true,"synthetic_only":false}\n' > "$report";;
             wrong_revision) printf '{"harness_revision":"wrong","synthetic_only":true,%s}\n' "$metrics" > "$report";;
@@ -153,19 +194,20 @@ exec "$TEST_REAL_TEE" "$@"
                        TMPDIR=directory, TEST_GO_STATUS=str(test_status),
                        TEST_TEE_STATUS=str(tee_status), TEST_REAL_TEE=shutil.which("tee"),
                        TEST_REPORT_KIND=report_kind)
-            result = subprocess.run(["bash", str(SCRIPTS / wrapper)], env=env, capture_output=True,
+            result = subprocess.run(["bash", str(SCRIPTS / wrapper), *options], env=env, capture_output=True,
                                     text=True, timeout=10, check=False)
             reports = [path for path in root.glob("bsc-relay-*") if path.is_dir()]
             self.assertEqual(len(reports), 1, (result.stdout, result.stderr))
             report = reports[0]
-            invalid_report = not test_status and not tee_status and report_kind != "valid"
-            expected = test_status or tee_status or int(invalid_report)
+            valid = report_kind == "valid" if should_pass is None else should_pass
+            invalid_report = not test_status and not tee_status and not valid
+            expected = test_status or tee_status or (report_error_status if invalid_report else 0)
             self.assertEqual(result.returncode, expected, (result.stdout, result.stderr))
             self.assertEqual((report / "exit-code.txt").read_text(), f"{expected}\n")
             if invalid_report:
                 self.assertIn(diagnostic or "required report.json is missing, empty, or not a regular non-symlink file",
                               result.stderr)
-                self.assertIn("Exit=1;", result.stderr)
+                self.assertIn(f"Exit={expected};", result.stderr)
                 self.assertNotIn("Exit=0;", result.stdout)
             else:
                 self.assertNotIn("required report.json", result.stderr)

@@ -276,7 +276,9 @@ Do not count a partial log as a clean run.
 Reports use exclusive creation. After a successful Go run and log capture, the
 wrapper uses Python 3 to require a regular, non-symlink `report.json` of at
 most 4 MiB, with valid UTF-8 JSON, the expected synthetic harness revision,
-and `passed: true`. It does not recheck every metric. Early failures still
+and `passed: true` for the report and every scenario expected for the chosen
+mode. A report from a different mode or a partial scenario set does not pass.
+This does not recheck every metric. Early failures still
 finalize scenario evidence when possible.
 A process kill/global Go timeout can prevent report cleanup output. Keep the
 full log and the original nonzero status when available. The only finite-stream
@@ -293,6 +295,7 @@ This command **must exit 1**, with `passed=false`, one offered hash/attempt,
 one invalid HTTP 500, no admitted queue items and a retained per-hash ledger.
 It runs alone, is skipped by ordinary tests, and is not a performance sample.
 It does not retry or convert the deliberate failure into a passing experiment.
+If Go unexpectedly exits zero in this mode, the wrapper exits 2 instead.
 
 ## Opt-in default-120s experiment
 

@@ -11,6 +11,15 @@ import sys
 MAX_REPORT_BYTES = 4 * 1024 * 1024
 REVISIONS = {"soak": "http-fail-closed-v2", "unique": "unique-capacity-v1"}
 
+UNIQUE_SCENARIOS = {
+    "short": tuple("TestUniqueCapacity/" + name for name in (
+        "no_peers", "count_limit", "bytes_before_count", "queue_rollback_partial_coverage_retry",
+        "short_ttl_expiry_and_retry", "concurrent_unique", "writer_failure_then_retry",
+        "continuous_unique_short_ttl",
+    )),
+    "default-ttl": ("TestUniqueCapacityDefaultTTL/default_120s_ttl",),
+}
+
 
 def unique_object(pairs):
     result = {}
@@ -44,7 +53,7 @@ def read_report(path):
     return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
-def validate_report(report, harness):
+def validate_report(report, harness, unique_mode="short"):
     if (type(report) is not dict or report.get("harness_revision") != REVISIONS[harness]
             or report.get("synthetic_only") is not True):
         raise ValueError("required report.json does not identify the expected synthetic harness")
@@ -55,17 +64,28 @@ def validate_report(report, harness):
                 raise ValueError(f"required report.json lacks a soak occupancy result: {key}")
             if result.get("passed") is not True or result.get("partial_due_to_early_failure", False) is not False:
                 raise ValueError(f"required report.json does not record a successful soak occupancy result: {key}")
-    elif report.get("passed") is not True:
-        raise ValueError("required report.json does not record a successful unique-capacity result")
+    else:
+        if report.get("passed") is not True:
+            raise ValueError("required report.json does not record a successful unique-capacity result")
+        for key in UNIQUE_SCENARIOS[unique_mode]:
+            scenario = report.get(key)
+            if type(scenario) is not dict:
+                raise ValueError(f"required report.json lacks a unique-capacity scenario: {key}")
+            if scenario.get("passed") is not True:
+                raise ValueError(f"required report.json does not record a successful unique-capacity scenario: {key}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("harness", choices=tuple(REVISIONS))
     parser.add_argument("report", type=pathlib.Path)
+    parser.add_argument("--unique-mode", choices=tuple(UNIQUE_SCENARIOS),
+                        help="scenario set to require for unique-capacity evidence (default: short)")
     args = parser.parse_args()
+    if args.unique_mode is not None and args.harness != "unique":
+        parser.error("--unique-mode requires the unique harness")
     try:
-        validate_report(read_report(args.report), args.harness)
+        validate_report(read_report(args.report), args.harness, args.unique_mode or "short")
     except FileNotFoundError:
         print("ERROR: required report.json is missing, empty, or not a regular non-symlink file", file=sys.stderr)
         return 1

@@ -50,7 +50,11 @@ if (( log_status != 0 )); then
     printf 'ERROR: log capture failed (tee exit %s); test exit=%s; log may be incomplete\n' \
         "$log_status" "$test_status" >&2
     summary_fd=2
-elif (( status == 0 )) && ! python3 scripts/check_load_report.py unique "$output/report.json"; then
+elif (( status == 0 )) && [[ "$mode" == --failure-probe ]]; then
+    echo 'ERROR: intentional failure probe unexpectedly exited zero' >&2
+    status=2
+    summary_fd=2
+elif (( status == 0 )) && ! python3 scripts/check_load_report.py unique "$output/report.json" --unique-mode "${mode#--}"; then
     # A zero Go status and a captured log do not establish usable evidence.
     status=1
     summary_fd=2
