@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import contextlib
+import errno
 import io
 import json
 import pathlib
@@ -11,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -47,6 +49,40 @@ class ProbeReadinessTest(unittest.TestCase):
             with self.subTest(count=count, size=size):
                 sample = health(cached_transactions=count, cached_bytes=size)
                 self.assertEqual(decode_readiness(json.dumps(sample), 503), sample)
+
+    @unittest.skipUnless(hasattr(signal, "setitimer"), "readiness deadlines require POSIX")
+    def test_consecutive_ready_gate_resets_and_keeps_the_last_valid_sample(self):
+        ready = health(ready_peers=2, connected_peers=2)
+        low = health(ready_peers=1, connected_peers=2)
+        refused = urllib.error.URLError(ConnectionRefusedError(errno.ECONNREFUSED, "refused"))
+        bad_network = dict(ready, network="testnet", chain_id="97")
+        for values, code, calls in (
+            ([ready, ready], 0, 2),
+            ([ready, low, ready], 3, 3),
+            ([ready, refused, ready], 3, 3),
+            ([low, ready, ready], 0, 3),
+            ([ready, bad_network, ready], 1, 2),
+        ):
+            with self.subTest(values=values):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch("probe_readiness.probe", side_effect=values) as probe:
+                    with mock.patch("probe_readiness.time.sleep"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        result = main(["127.0.0.1:8787", "--attempts", "3", "--total-deadline", "5",
+                                       "--min-ready-peers", "2", "--consecutive-ready", "2",
+                                       "--retry-connection-refused"])
+                self.assertEqual((result, probe.call_count), (code, calls), err.getvalue())
+                if code == 1:
+                    self.assertEqual(out.getvalue(), "")
+                else:
+                    self.assertEqual(json.loads(out.getvalue()), ready)
+                if code == 3:
+                    self.assertIn("1/2 consecutive ready", err.getvalue())
+        for value in ("0", "4", "2.5"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()), mock.patch("probe_readiness.probe") as probe:
+                with self.assertRaises(SystemExit) as bad:
+                    main(["127.0.0.1:8787", "--attempts", "3", "--total-deadline", "5", "--consecutive-ready", value])
+                self.assertEqual(bad.exception.code, 2)
+                probe.assert_not_called()
 
     @unittest.skipUnless(hasattr(signal, "setitimer"), "readiness deadlines require POSIX")
     def test_opt_in_retries_only_refused_loopback_connections(self):
@@ -313,6 +349,15 @@ class ProbeReadinessTest(unittest.TestCase):
             satisfied = run("--attempts", "3", "--fetch-deadline", "1", "--min-ready-peers", "2")
             self.assertEqual((satisfied.returncode, satisfied.stderr, paths), (0, "", ["/readyz"]))
             self.assertEqual(json.loads(satisfied.stdout), enough)
+
+            paths.clear()
+            for status, sample in ((200, enough), (503, zero), (200, enough)):
+                add(status, sample)
+            streak = run("--attempts", "3", "--total-deadline", "2", "--min-ready-peers", "2",
+                         "--consecutive-ready", "2", "--output", "flapping.json")
+            self.assertEqual((streak.returncode, streak.stdout, paths), (3, "", ["/readyz"] * 3))
+            self.assertIn("1/2 consecutive ready", streak.stderr)
+            self.assertEqual(json.loads((root / "flapping.json").read_bytes()), enough)
 
             for final, code, name in (
                 ((200, enough), 0, "recovered.json"),

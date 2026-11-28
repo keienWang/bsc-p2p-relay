@@ -85,6 +85,13 @@ def parse_attempts(value):
     return count
 
 
+def parse_consecutive_ready(value):
+    try:
+        return parse_attempts(value)
+    except argparse.ArgumentTypeError as error:
+        raise argparse.ArgumentTypeError(f"consecutive ready samples must be an integer from 1 to {MAX_ATTEMPTS}") from error
+
+
 def remaining_seconds(deadline):
     if deadline is None:
         return None
@@ -97,6 +104,7 @@ def remaining_seconds(deadline):
 def observe_readiness(args):
     deadline = None if args.total_deadline is None else time.monotonic() + args.total_deadline
     expected_network = args.expect_network
+    consecutive = 0
     for attempt in range(1, args.attempts + 1):
         remaining = remaining_seconds(deadline)
         fetch_deadline = args.fetch_deadline
@@ -111,6 +119,7 @@ def observe_readiness(args):
                     and isinstance(error.reason, ConnectionRefusedError)
                     and error.reason.errno == errno.ECONNREFUSED):
                 raise
+            consecutive = 0
         else:
             # Never publish a sample delivered after the deadline.
             remaining_seconds(deadline)
@@ -118,8 +127,12 @@ def observe_readiness(args):
                 expected_network = result["network"]
             elif result["network"] != expected_network:
                 raise ValueError(f"network mismatch: expected {expected_network}, reported {result['network']}")
-            if result["ready_peers"] >= args.min_ready_peers or attempt == args.attempts:
-                return result
+            if result["ready_peers"] >= args.min_ready_peers:
+                consecutive += 1
+            else:
+                consecutive = 0
+            if consecutive >= args.consecutive_ready or attempt == args.attempts:
+                return result, consecutive
         remaining = remaining_seconds(deadline)
         time.sleep(RETRY_DELAY_SECONDS if remaining is None else min(RETRY_DELAY_SECONDS, remaining))
 
@@ -137,11 +150,15 @@ def main(argv=None):
                         help="optional POSIX elapsed limit for all waits and fetches, 0.001 to 60 seconds")
     parser.add_argument("--attempts", type=parse_attempts, default=1, metavar="COUNT",
                         help=f"at most {MAX_ATTEMPTS} GETs; more than one requires an explicit deadline")
+    parser.add_argument("--consecutive-ready", type=parse_consecutive_ready, default=1, metavar="COUNT",
+                        help="consecutive samples at the peer threshold for exit 0 (default 1, at most --attempts)")
     parser.add_argument("--retry-connection-refused", action="store_true",
                         help="retry loopback connection refusal; requires multiple attempts and a total deadline")
     parser.add_argument("--output", type=pathlib.Path, metavar="FILE",
                         help="save the validated observation to a new file instead of stdout")
     args = parser.parse_args(argv)
+    if args.consecutive_ready > args.attempts:
+        parser.error("--consecutive-ready cannot exceed --attempts")
     if args.retry_connection_refused and (args.attempts < 2 or args.total_deadline is None):
         parser.error("--retry-connection-refused requires --attempts above 1 and --total-deadline")
     if args.attempts > 1 and args.fetch_deadline is None and args.total_deadline is None:
@@ -149,7 +166,7 @@ def main(argv=None):
     try:
         if args.output is not None:
             check_capture_destination(args.output)
-        result = observe_readiness(args)
+        result, consecutive = observe_readiness(args)
         if args.output is not None:
             save_new_snapshot(args.output, result)
     except OBSERVATION_ERRORS as error:
@@ -157,7 +174,12 @@ def main(argv=None):
         return 1
     if args.output is None:
         print(json.dumps(result, sort_keys=True))
-    return 0 if result["ready_peers"] >= args.min_ready_peers else 3
+    if consecutive >= args.consecutive_ready:
+        return 0
+    if args.consecutive_ready > 1:
+        print(f"readiness threshold not sustained: {consecutive}/{args.consecutive_ready} consecutive ready samples",
+              file=sys.stderr)
+    return 3
 
 
 if __name__ == "__main__":

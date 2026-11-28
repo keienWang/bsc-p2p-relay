@@ -412,11 +412,11 @@ collector's; without it, the two-second socket idle timeout remains in effect.
 For a short local recovery window, use
 `--attempts 5 --fetch-deadline 2 --total-deadline 5`.
 The attempt count includes the first attempt (1–20, default 1). Multiple attempts
-require at least one explicit POSIX deadline. The CLI waits up to 250 ms only
-after a valid observation below the configured minimum, including valid HTTP
-503 or HTTP 200 below that threshold. It stops immediately on a satisfactory
-sample (exit `0`), an unavailable or invalid response (exit `1` without falling
-back to a prior sample), or an exhausted sequence of valid low samples (exit
+require at least one explicit POSIX deadline. By default the CLI waits up to 250 ms
+only after a valid observation below the configured minimum, including valid HTTP
+503 or HTTP 200 below that threshold. It stops immediately when its local gate
+is satisfied (exit `0`), on an unavailable or invalid response (exit `1` without falling
+back to a prior sample), or an exhausted sequence that did not satisfy the local gate (exit
 `3`). A mismatch against `--expect-network` (or against the first validated
 network when no network was specified) is invalid on any attempt. Only the final
 valid sample is reported, never intermediate samples. A per-fetch deadline
@@ -426,6 +426,15 @@ waits; each GET takes the smaller limit when both options are set. Exhausting
 the total budget exits `1` without stdout JSON or a new output file, not `3`
 based on a prior valid observation. Neither deadline covers local file
 operations, and this is not a continuous monitor.
+
+To avoid treating a single good sample as recovery, add
+`--consecutive-ready 2` to require two successive samples at or above
+`--min-ready-peers`. The count cannot exceed `--attempts`. The probe uses the same
+delay between samples until the streak is met; a below-threshold sample or a
+retryable connection refusal resets the streak. A valid final sample is still
+reported on exit `3` if the streak is too short, even when that sample alone meets
+the threshold. In this mode stderr reports the final streak on exit `3`. This
+checks the sampled count, not continuity or identity of individual sessions.
 
 During a local restart, add `--retry-connection-refused` to allow the port to
 start listening within the same budget. This requires at least two attempts
@@ -443,7 +452,7 @@ python3 scripts/probe_readiness.py 127.0.0.1:8787 --output readiness.json
 
 With `--output`, stdout stays empty. Both exit `0` and exit `3` publish the
 complete validated health object, including a valid HTTP 503 observation or
-an HTTP 200 observation below the local threshold. Invalid responses and
+an HTTP 200 observation that did not satisfy the local gate. Invalid responses and
 network mismatches do not produce a snapshot. An existing filename or invalid
 parent is rejected before GET; filesystem publication errors exit `1`.
 As with statistics capture, the parent must support same-directory hard links.
