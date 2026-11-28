@@ -2,10 +2,12 @@
 package relay
 
 import (
+	"fmt"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	eth "github.com/ethereum/go-ethereum/eth/protocols/eth"
 	"github.com/ethereum/go-ethereum/p2p"
+	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/rlp"
 	"io"
 	"testing"
@@ -101,5 +103,64 @@ func TestPooledReplyRechecksCacheAtWrite(t *testing.T) {
 	items, err := got.List.Items()
 	if err != nil || len(items) != 0 || got.RequestId != 99 {
 		t.Fatalf("expired pooled response: %d %d %v", got.RequestId, len(items), err)
+	}
+}
+
+func TestAdmissionSharesImmutablePayloadAcrossPeerQueues(t *testing.T) {
+	n := bareNode(t)
+	peers := make([]*peerSession, 4)
+	for i := range peers {
+		p := &peerSession{receiveTx: true, queue: make(chan outbound, 1), done: make(chan struct{})}
+		n.setPeerLocked(enode.ID{byte(i + 1)}, p)
+		peers[i] = p
+	}
+	tx := fixtureTx(t, 56, 1, true)
+	result, err := n.Submit(rawFixture(t, tx))
+	if err != nil || result.QueuedPeers != len(peers) {
+		t.Fatalf("submit = %+v, %v", result, err)
+	}
+	first := <-peers[0].queue
+	want := first.data.(types.Transactions)
+	if first.code != eth.TransactionsMsg || first.expires.IsZero() || len(want) != 1 || want[0].Hash() != tx.Hash() {
+		t.Fatalf("first queue item did not preserve transaction or expiry: %+v", first)
+	}
+	for _, p := range peers[1:] {
+		out := <-p.queue
+		list := out.data.(types.Transactions)
+		if out.code != first.code || out.expires != first.expires || len(list) != 1 || &list[0] != &want[0] {
+			t.Fatal("one admission must share the same immutable payload and expiry across peer queues")
+		}
+	}
+}
+
+func BenchmarkAdmissionFanout(b *testing.B) {
+	for _, count := range []int{1, 20} {
+		b.Run(fmt.Sprintf("peers-%d", count), func(b *testing.B) {
+			chain, err := network("mainnet")
+			if err != nil {
+				b.Fatal(err)
+			}
+			n := &Node{cfg: DefaultConfig(), chain: chain, cache: newStore(4, MaxRawTransaction, time.Hour), peers: make(map[enode.ID]*peerSession), stop: make(chan struct{})}
+			peers := make([]*peerSession, count)
+			for i := range peers {
+				p := &peerSession{receiveTx: true, queue: make(chan outbound, 1), done: make(chan struct{})}
+				n.setPeerLocked(enode.ID{byte(i + 1)}, p)
+				peers[i] = p
+			}
+			txs, raws := loadFixtures(b, 1)
+			raw, hash := raws[0], txs[0].Hash()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				result, err := n.Submit(raw)
+				if err != nil || result.QueuedPeers != count {
+					b.Fatalf("submit = %+v, %v", result, err)
+				}
+				for _, p := range peers {
+					<-p.queue
+					delete(p.sent, hash)
+				}
+			}
+		})
 	}
 }

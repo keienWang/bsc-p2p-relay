@@ -334,6 +334,7 @@ func (n *Node) submit(raw []byte) (Submission, error, submitOutcome) {
 	}
 	alreadyQueued := 0
 	eligible := 0
+	var message outbound
 	for _, p := range n.peers {
 		if !p.receiveTx {
 			continue
@@ -364,8 +365,13 @@ func (n *Node) submit(raw []byte) (Submission, error, submitOutcome) {
 		if len(p.sent) >= n.cfg.CacheCount {
 			continue
 		}
+		if message.data == nil {
+			// Writers only encode this immutable list. Share its backing
+			// array and interface value rather than allocate them per peer.
+			message = outbound{code: eth.TransactionsMsg, data: types.Transactions{tx}, expires: expires}
+		}
 		select {
-		case p.queue <- outbound{code: eth.TransactionsMsg, data: types.Transactions{tx}, expires: expires}:
+		case p.queue <- message:
 			p.recordSent(result.Hash, expires)
 			result.QueuedPeers++
 		default:
