@@ -84,6 +84,33 @@ class ProbeReadinessTest(unittest.TestCase):
                 self.assertEqual(bad.exception.code, 2)
                 probe.assert_not_called()
 
+    def test_retry_interval_is_bounded_by_the_total_deadline(self):
+        ready = health(ready_peers=1, connected_peers=1)
+        argv = ["127.0.0.1:8787", "--attempts", "3", "--total-deadline", "1",
+                "--consecutive-ready", "2", "--retry-interval-ms", "1500"]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("probe_readiness.probe", return_value=ready) as probe, \
+                mock.patch("probe_readiness.time.monotonic", side_effect=[0, 0, 0, 0.25, 1]), \
+                mock.patch("probe_readiness.time.sleep") as sleep, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(main(argv), 1)
+        sleep.assert_called_once_with(0.75)
+        probe.assert_called_once()
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("total deadline exceeded", err.getvalue())
+
+    def test_explicit_retry_interval_rejects_invalid_arguments_before_fetch(self):
+        for extra in (["--retry-interval-ms", "250"], *(
+                ["--attempts", "2", "--fetch-deadline", "1", "--retry-interval-ms", value]
+                for value in ("249", "5001", "0.5", "２５０", "9" * 5000))):
+            with self.subTest(extra=repr(extra)[:90]), contextlib.redirect_stderr(io.StringIO()) as err, \
+                    mock.patch("probe_readiness.probe") as probe:
+                with self.assertRaises(SystemExit) as error:
+                    main(["127.0.0.1:8787", *extra])
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("retry interval", err.getvalue())
+                probe.assert_not_called()
+
     @unittest.skipUnless(hasattr(signal, "setitimer"), "readiness deadlines require POSIX")
     def test_opt_in_retries_only_refused_loopback_connections(self):
         ready = health(ready_peers=1, connected_peers=1)
@@ -354,7 +381,7 @@ class ProbeReadinessTest(unittest.TestCase):
             for status, sample in ((200, enough), (503, zero), (200, enough)):
                 add(status, sample)
             streak = run("--attempts", "3", "--total-deadline", "2", "--min-ready-peers", "2",
-                         "--consecutive-ready", "2", "--output", "flapping.json")
+                         "--consecutive-ready", "2", "--retry-interval-ms", "300", "--output", "flapping.json")
             self.assertEqual((streak.returncode, streak.stdout, paths), (3, "", ["/readyz"] * 3))
             self.assertIn("1/2 consecutive ready", streak.stderr)
             self.assertEqual(json.loads((root / "flapping.json").read_bytes()), enough)

@@ -417,9 +417,11 @@ collector's; without it, the two-second socket idle timeout remains in effect.
 For a short local recovery window, use
 `--attempts 5 --fetch-deadline 2 --total-deadline 5`.
 The attempt count includes the first attempt (1–20, default 1). Multiple attempts
-require at least one explicit POSIX deadline. By default the CLI waits up to 250 ms
-only after a valid observation below the configured minimum, including valid HTTP
-503 or HTTP 200 below that threshold. It stops immediately when its local gate
+require at least one explicit POSIX deadline. By default the CLI waits 250 ms
+between attempts when its local gate is not yet satisfied, including after valid
+HTTP 503 or HTTP 200 below the threshold. Set `--retry-interval-ms 1000` for a
+longer separation between samples (250–5000 ms, requires multiple attempts). A
+total deadline always caps the wait. The CLI stops immediately when its local gate
 is satisfied (exit `0`), on an unavailable or invalid response (exit `1` without falling
 back to a prior sample), or an exhausted sequence that did not satisfy the local gate (exit
 `3`). A mismatch against `--expect-network` (or against the first validated

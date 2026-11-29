@@ -18,7 +18,8 @@ from smoke import read_observation_body, unique_object
 CHAIN_IDS = {"mainnet": "56", "testnet": "97"}
 MAX_PEERS = 200
 MAX_ATTEMPTS = 20
-RETRY_DELAY_SECONDS = 0.25
+DEFAULT_RETRY_INTERVAL_MS = 250
+MAX_RETRY_INTERVAL_MS = 5000
 OBSERVATION_ERRORS = (OSError, ValueError, AssertionError, RecursionError, http.client.HTTPException)
 OCCUPANCY_FIELDS = {"cached_transactions", "cached_bytes"}
 PEER_FIELDS = {"ready_peers", "connected_peers"}
@@ -92,6 +93,15 @@ def parse_consecutive_ready(value):
         raise argparse.ArgumentTypeError(f"consecutive ready samples must be an integer from 1 to {MAX_ATTEMPTS}") from error
 
 
+def parse_retry_interval_ms(value):
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0")
+        if 1 <= len(digits) <= 4 and DEFAULT_RETRY_INTERVAL_MS <= int(digits) <= MAX_RETRY_INTERVAL_MS:
+            return int(digits)
+    raise argparse.ArgumentTypeError(
+        f"retry interval must be an ASCII integer from {DEFAULT_RETRY_INTERVAL_MS} to {MAX_RETRY_INTERVAL_MS} ms")
+
+
 def remaining_seconds(deadline):
     if deadline is None:
         return None
@@ -103,6 +113,7 @@ def remaining_seconds(deadline):
 
 def observe_readiness(args):
     deadline = None if args.total_deadline is None else time.monotonic() + args.total_deadline
+    delay = (args.retry_interval_ms or DEFAULT_RETRY_INTERVAL_MS) / 1000
     expected_network = args.expect_network
     consecutive = 0
     for attempt in range(1, args.attempts + 1):
@@ -134,7 +145,7 @@ def observe_readiness(args):
             if consecutive >= args.consecutive_ready or attempt == args.attempts:
                 return result, consecutive
         remaining = remaining_seconds(deadline)
-        time.sleep(RETRY_DELAY_SECONDS if remaining is None else min(RETRY_DELAY_SECONDS, remaining))
+        time.sleep(delay if remaining is None else min(delay, remaining))
 
 
 def main(argv=None):
@@ -152,11 +163,16 @@ def main(argv=None):
                         help=f"at most {MAX_ATTEMPTS} GETs; more than one requires an explicit deadline")
     parser.add_argument("--consecutive-ready", type=parse_consecutive_ready, default=1, metavar="COUNT",
                         help="consecutive samples at the peer threshold for exit 0 (default 1, at most --attempts)")
+    parser.add_argument("--retry-interval-ms", type=parse_retry_interval_ms, metavar="MILLISECONDS",
+                        help=f"delay between attempts ({DEFAULT_RETRY_INTERVAL_MS} to "
+                             f"{MAX_RETRY_INTERVAL_MS} ms, default {DEFAULT_RETRY_INTERVAL_MS})")
     parser.add_argument("--retry-connection-refused", action="store_true",
                         help="retry loopback connection refusal; requires multiple attempts and a total deadline")
     parser.add_argument("--output", type=pathlib.Path, metavar="FILE",
                         help="save the validated observation to a new file instead of stdout")
     args = parser.parse_args(argv)
+    if args.retry_interval_ms is not None and args.attempts < 2:
+        parser.error("an explicit retry interval requires --attempts above 1")
     if args.consecutive_ready > args.attempts:
         parser.error("--consecutive-ready cannot exceed --attempts")
     if args.retry_connection_refused and (args.attempts < 2 or args.total_deadline is None):
