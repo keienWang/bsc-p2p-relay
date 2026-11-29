@@ -35,7 +35,7 @@ class OptimizedSmokeTest(unittest.TestCase):
                 from smoke import running_local_relay
                 child = Mock()
                 child.wait.return_value = 7
-                child.poll.return_value = 7
+                child.poll.side_effect = [None, 7]
                 with patch("smoke.subprocess.Popen", return_value=child), patch(
                     "smoke.wait_startup_endpoint", return_value=("127.0.0.1:12345", 12345)
                 ):
@@ -253,6 +253,23 @@ class StartupEndpointSmokeTest(unittest.TestCase):
 
 
 class StartupCleanupSmokeTest(unittest.TestCase):
+    def test_clean_exit_during_observation_is_not_a_successful_sigterm(self):
+        real_popen = subprocess.Popen
+        children = []
+
+        def launch(_command, **kwargs):
+            kwargs["cwd"] = directory
+            child = real_popen([sys.executable, "-c", "raise SystemExit(0)"], **kwargs)
+            children.append(child)
+            return child
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch("smoke.subprocess.Popen", side_effect=launch), \
+                mock.patch("smoke.wait_startup_endpoint", return_value=("127.0.0.1:12345", 12345)):
+            with self.assertRaisesRegex(RuntimeError, "relay exited with status 0 before SIGTERM"):
+                with running_local_relay("/fixture/bsc-relay", "/fixture/work",
+                                         "127.0.0.1", "127.0.0.1:0", True):
+                    self.assertEqual(children[0].wait(timeout=5), 0)
+
     def test_fixed_rebind_requires_owned_endpoint_before_probe(self):
         for endpoint, failure, poll in (
             (("127.0.0.1:12346", 12346), None, None),

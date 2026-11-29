@@ -71,7 +71,7 @@ Date: 2026-11-10. Source implementation: `82db9454e094a8eb0f9c0e993335ab11c2e2f5
 - `go test -race -count=1 -timeout=120s ./...`
 - `go build -trimpath -buildvcs=false -o bin/bsc-relay ./cmd/bsc-relay`
 - `go mod verify` (all resolved modules verified)
-- `python3 scripts/smoke.py bin/bsc-relay`: process start, health, no-peer readiness 503, malformed submission 400, graceful SIGTERM, no persistent files in the process working directory.
+- `python3 scripts/smoke.py bin/bsc-relay`: process start, health, no-peer readiness 503, malformed submission 400, graceful SIGTERM, no persistent files in the process working directory. A process found already exited before the shutdown signal fails the smoke even if its exit status is zero.
 - Core Go statement coverage: **80.5%**. CLI Go coverage is 0%; process smoke is separate and is not counted by Go coverage instrumentation.
 - Ten-second bounded fuzz run: 497 executions, no failure. This short run is a smoke test of the fuzz harness, not exhaustive fuzzing.
 - Official library compatibility: BSC eth/68 status/upgrade handshake, transaction encodings, opt-out, malformed handshakes, matching request IDs, synthetic pre/post-Jenner fork IDs, loopback RLPx, and large-block connection survival.

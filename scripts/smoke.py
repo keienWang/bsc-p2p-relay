@@ -368,6 +368,11 @@ def running_local_relay(binary, work, host, bind, observe_only):
             if not bind.endswith(":0") and api != bind:
                 raise AssertionError("relay startup did not report the requested fixed loopback address")
             yield api, port
+            # Popen.send_signal may silently do nothing for an exited child.
+            # A pre-existing zero status is not evidence of graceful shutdown.
+            prior_exit = process.poll()
+            if prior_exit is not None:
+                raise RuntimeError(f"relay exited with status {prior_exit} before SIGTERM")
             process.send_signal(signal.SIGTERM)
             exit_code = process.wait(timeout=10)
             require(exit_code == 0, f"relay exited with status {exit_code} after SIGTERM")
