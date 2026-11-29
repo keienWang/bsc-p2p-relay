@@ -64,6 +64,13 @@ def validate_report(report, harness, unique_mode="short"):
                 raise ValueError(f"required report.json lacks a soak occupancy result: {key}")
             if result.get("passed") is not True or result.get("partial_due_to_early_failure", False) is not False:
                 raise ValueError(f"required report.json does not record a successful soak occupancy result: {key}")
+        if report.get("passed") is not True:
+            raise ValueError("required report.json does not record a successful soak result")
+        expiry = report.get("expiry_and_queue_full")
+        if type(expiry) is not dict or not expiry:
+            raise ValueError("required report.json lacks a soak expiry and queue-full result")
+        if expiry.get("passed") is not True or expiry.get("partial_due_to_early_failure", False) is not False:
+            raise ValueError("required report.json does not record a successful soak result: expiry_and_queue_full")
     else:
         if report.get("passed") is not True:
             raise ValueError("required report.json does not record a successful unique-capacity result")

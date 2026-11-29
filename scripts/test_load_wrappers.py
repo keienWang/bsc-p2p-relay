@@ -81,6 +81,18 @@ class LoadWrapperLogTests(unittest.TestCase):
                 self.check_result("run_relay_soak.sh", 0, 0, report_kind=kind,
                                   diagnostic="does not record a successful soak occupancy result")
 
+    def test_soak_requires_top_level_success_and_expiry_coverage(self):
+        for kind, diagnostic in (
+            ("missing_soak_success", "does not record a successful soak result"),
+            ("failed_soak", "does not record a successful soak result"),
+            ("numeric_soak_success", "does not record a successful soak result"),
+            ("missing_expiry", "lacks a soak expiry and queue-full result"),
+            ("failed_expiry", "does not record a successful soak result: expiry_and_queue_full"),
+            ("partial_expiry", "does not record a successful soak result: expiry_and_queue_full"),
+        ):
+            with self.subTest(kind=kind):
+                self.check_result("run_relay_soak.sh", 0, 0, report_kind=kind, diagnostic=diagnostic)
+
     def test_unique_wrappers_require_evidence_for_the_selected_workload(self):
         for mode, kind, diagnostic in (
             ("--short", "missing_scenario", "lacks a unique-capacity scenario"),
@@ -120,7 +132,7 @@ case "$1" in
             partial='"passed":false'
         else
             revision=http-fail-closed-v2
-            metrics='"occupancy_900":{"requests":1,"passed":true},"occupancy_1024":{"requests":2,"passed":true}'
+            metrics='"passed":true,"occupancy_900":{"requests":1,"passed":true},"occupancy_1024":{"requests":2,"passed":true},"expiry_and_queue_full":{"ttl_ms":250,"passed":true}'
             partial='"occupancy_900":{"requests":1,"passed":true}'
         fi
         case "$TEST_REPORT_KIND" in
@@ -162,6 +174,30 @@ FIXTURE
                     numeric_occupancy_pass) result='"passed":1';;
                 esac
                 printf '{"harness_revision":"%s","synthetic_only":true,"occupancy_900":{"passed":true},"occupancy_1024":{%s}}\\n' "$revision" "$result" > "$report";;
+            missing_soak_success|failed_soak|numeric_soak_success|missing_expiry|failed_expiry|partial_expiry)
+                python3 - "$report" "$TEST_REPORT_KIND" <<'SOAK_FIXTURE'
+import json
+import sys
+path, kind = sys.argv[1:]
+value = dict(synthetic_only=True, harness_revision="http-fail-closed-v2", passed=True,
+             occupancy_900={"passed": True}, occupancy_1024={"passed": True},
+             expiry_and_queue_full={"passed": True})
+if kind == "missing_soak_success":
+    del value["passed"]
+elif kind == "failed_soak":
+    value["passed"] = False
+elif kind == "numeric_soak_success":
+    value["passed"] = 1
+elif kind == "missing_expiry":
+    del value["expiry_and_queue_full"]
+elif kind == "failed_expiry":
+    value["expiry_and_queue_full"]["passed"] = False
+elif kind == "partial_expiry":
+    value["expiry_and_queue_full"]["partial_due_to_early_failure"] = True
+with open(path, "w", encoding="utf-8") as out:
+    json.dump(value, out)
+SOAK_FIXTURE
+                ;;
             invalid_utf8) printf '{"foo":"\\377"}\n' > "$report";;
             oversize) python3 -c 'import sys; open(sys.argv[1], "wb").truncate(4194305)' "$report";;
             missing) :;;
