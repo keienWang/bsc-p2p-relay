@@ -106,3 +106,23 @@ and network traffic, so it does not establish end-to-end latency or throughput.
 GOMAXPROCS=2 go test -ldflags=-extldflags=-Wl,-z,noexecstack ./internal/relay \
   -run='^$' -bench='^BenchmarkCachedAdmissionDeadline$' -benchmem -benchtime=300ms -count=5
 ```
+
+## Pooled transaction reply assembly
+
+The writer resolves cached transactions at dequeue time. After the first hit,
+bounded stack scratch collects pointers in request order and allocates an
+owned result sized to the hits. Cache misses still return no transaction slice;
+the byte budget, expiry handling and request-order rules are unchanged.
+
+```sh
+go test -ldflags=-extldflags=-Wl,-z,noexecstack ./internal/relay \
+  -run='^TestPooledReply' -bench='^BenchmarkPooledReplyAssembly$' \
+  -benchmem -benchtime=150ms -count=5 -cpu=1
+```
+
+In a Linux/amd64 Go 1.26.11 run, with 128 hits in a 256-hash request, the
+assembly benchmark moved from 8 to 4 allocations/op and 2,192 to 1,232 B/op
+in all five samples. The one-hit and all-miss cases retained their previous
+allocation counts and bytes. These are in-process results, excluding wire
+encoding, transport, queue scheduling and admission; they do not establish
+network throughput or concurrent peer latency.

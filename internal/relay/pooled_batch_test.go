@@ -90,6 +90,41 @@ func TestPooledReplyPreservesOrderExpiryAndFirstSizeOverflow(t *testing.T) {
 	}
 }
 
+func TestPooledReplyBatchAllocations(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	cache := newStore(256, 1<<20, time.Minute)
+	hashes := make([]common.Hash, 256)
+	for i := range hashes {
+		tx := types.NewTx(&types.LegacyTx{Nonce: uint64(i)})
+		hashes[i] = tx.Hash()
+		if i < 128 {
+			if fresh, err := cache.add(tx, now); !fresh || err != nil {
+				t.Fatalf("cache fixture: fresh=%v err=%v", fresh, err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		hashes         []common.Hash
+		hits           int
+		maxAllocations float64
+	}{
+		{hashes, 128, 1},
+		{hashes[:1], 1, 1},
+		{hashes[128:], 0, 0},
+	} {
+		allocs := testing.AllocsPerRun(30, func() {
+			got := cache.pooledTransactions(tc.hashes, now, 1<<20)
+			if len(got) != tc.hits || (tc.hits == 0 && got != nil) {
+				t.Fatalf("pooled reply length=%d, want %d (nil when empty)", len(got), tc.hits)
+			}
+			runtime.KeepAlive(got)
+		})
+		if allocs > tc.maxAllocations {
+			t.Errorf("hits=%d: %.2f reply allocations, want at most %.0f", tc.hits, allocs, tc.maxAllocations)
+		}
+	}
+}
+
 func BenchmarkPooledReplyAssembly(b *testing.B) {
 	for _, tc := range []struct {
 		name  string

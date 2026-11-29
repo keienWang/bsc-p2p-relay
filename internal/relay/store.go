@@ -167,7 +167,27 @@ func (s *store) pooledTransactions(hashes []common.Hash, now time.Time, maxBytes
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var txs types.Transactions
+	for i, hash := range hashes {
+		e := s.getEntryLocked(hash, now)
+		if e == nil {
+			continue
+		}
+		if e.size > maxBytes {
+			break
+		}
+		if i+1 == len(hashes) {
+			return types.Transactions{e.tx}
+		}
+		return s.collectPooledLocked(e.tx, hashes[i+1:], now, maxBytes-e.size)
+	}
+	return nil
+}
+
+// collectPooledLocked uses bounded stack scratch only after a cache hit with
+// remaining request work, and returns an owned slice containing just the hits.
+func (s *store) collectPooledLocked(first *types.Transaction, hashes []common.Hash, now time.Time, maxBytes int) types.Transactions {
+	var scratch [maxPooledRequestHashes]*types.Transaction
+	txs := append(scratch[:0], first)
 	for _, hash := range hashes {
 		e := s.getEntryLocked(hash, now)
 		if e == nil {
@@ -179,8 +199,9 @@ func (s *store) pooledTransactions(hashes []common.Hash, now time.Time, maxBytes
 		txs = append(txs, e.tx)
 		maxBytes -= e.size
 	}
-	return txs
+	return append(types.Transactions(nil), txs...)
 }
+
 func (s *store) stats() (int, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

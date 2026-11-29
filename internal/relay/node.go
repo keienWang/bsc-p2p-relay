@@ -25,6 +25,7 @@ import (
 
 const maxMessage = 10 * 1024 * 1024
 const maxRequestMessage = 2 * 1024 * 1024
+const maxPooledRequestHashes = 256
 const maxHandshakeMessage = 64 * 1024
 
 var ErrNodeClosed = errors.New("node is closed; create a new node to restart")
@@ -566,7 +567,7 @@ func (n *Node) handle(p *peerSession, msg p2p.Msg) error {
 		if err := msg.Decode(&q); err != nil {
 			return err
 		}
-		if len(q.Hashes) > 256 {
+		if len(q.Hashes) > maxPooledRequestHashes {
 			return errors.New("too many requested transactions")
 		}
 		return enqueue(p, eth.PooledTransactionsMsg, pooledReply{requestID: q.RequestID, hashes: q.Hashes})
