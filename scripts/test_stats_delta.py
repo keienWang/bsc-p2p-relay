@@ -207,6 +207,43 @@ class StatsDeltaTests(unittest.TestCase):
                     self.assertIn("maximum observation gap must be a positive ASCII decimal uint64", invalid.stderr)
                     self.assertNotIn("snapshot:", invalid.stderr)
 
+    def test_opt_in_reports_exact_signed_wall_clock_gap(self):
+        command = [sys.executable, str(pathlib.Path(stats_delta.__file__).resolve())]
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            before, after = sample(), sample()
+            before["observed_at"] = "2026-11-19T23:59:59.999999999Z"
+            flag = "--include-observation-gap"
+            (root / "before.json").write_text(json.dumps(before), encoding="utf-8")
+
+            def run(*args):
+                (root / "after.json").write_text(json.dumps(after), encoding="utf-8")
+                return subprocess.run(command + ["before.json", "after.json", *args], cwd=root,
+                                      capture_output=True, text=True, timeout=5, check=False)
+
+            for timestamp, expected in (
+                ("2026-11-19T23:59:59.999999998Z", "-1"),
+                (before["observed_at"], "0"),
+                ("2026-11-20T00:00:00Z", "1"),
+                ("2027-11-20T00:00:00Z", "31536000000000001"),
+            ):
+                with self.subTest(timestamp=timestamp):
+                    after["observed_at"] = timestamp
+                    plain, with_gap = run(), run(flag)
+                    self.assertEqual((with_gap.returncode, with_gap.stderr), (0, ""))
+                    self.assertEqual(json.loads(with_gap.stdout), dict(json.loads(plain.stdout),
+                                                                       observation_gap_ns=expected))
+            after["observed_at"] = "2026-11-20T00:00:00.000999999Z"
+            after["http"]["concurrency_rejected_total"] = 1
+            guarded = run(flag, "--min-observation-gap-ms", "1", "--max-observation-gap-ms", "1",
+                          "--require-unchanged", "--output", "valid.json")
+            self.assertEqual((guarded.returncode, guarded.stderr), (3, ""))
+            self.assertEqual(json.loads((root / "valid.json").read_bytes())["observation_gap_ns"], "1000000")
+            after["observed_at"] = before["observed_at"]
+            blocked = run(flag, "--require-forward-time", "--output", "invalid.json")
+            self.assertEqual((blocked.returncode, blocked.stdout), (1, ""))
+            self.assertFalse((root / "invalid.json").exists())
+
     def test_restart_metadata_change_and_every_counter_decrease_fail_closed(self):
         cases = []
         changed = sample()

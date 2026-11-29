@@ -50,12 +50,13 @@ def observed_gap_ns(before, after):
     return (gap.days * 86400 + gap.seconds) * 1_000_000_000 + int(after_fraction) - int(before_fraction)
 
 
-def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=None, max_gap_ms=None):
+def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=None, max_gap_ms=None,
+                      include_gap=False):
     """Inputs must have passed decode_stats. Deltas are not rates or an identity."""
     require_same_instance(before, after)
     if require_forward_time and observed_time_key(after["observed_at"]) <= observed_time_key(before["observed_at"]):
         raise ValueError("after observed_at must be strictly later than before observed_at")
-    if min_gap_ms is not None or max_gap_ms is not None:
+    if include_gap or min_gap_ms is not None or max_gap_ms is not None:
         gap_ns = observed_gap_ns(before["observed_at"], after["observed_at"])
         if min_gap_ms is not None and gap_ns < min_gap_ms * 1_000_000:
             raise ValueError(f"observation gap is below {min_gap_ms} ms (recorded {gap_ns} ns)")
@@ -64,7 +65,7 @@ def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=N
                 raise ValueError(f"observation gap is negative (recorded {gap_ns} ns)")
             if gap_ns > max_gap_ms * 1_000_000:
                 raise ValueError(f"observation gap is above {max_gap_ms} ms (recorded {gap_ns} ns)")
-    return {
+    result = {
         "source_schema_version": 1,
         "instance_id": before["instance_id"],
         "created_at": before["created_at"],
@@ -72,6 +73,10 @@ def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=N
         "after_observed_at": after["observed_at"],
         **counter_deltas(before, after),
     }
+    if include_gap:
+        # A decimal string keeps nanoseconds exact in JSON clients with binary64 numbers.
+        result["observation_gap_ns"] = str(gap_ns)
+    return result
 
 
 def collect_limits(parser, values, flag):
@@ -102,6 +107,8 @@ def main(argv=None):
     parser.add_argument("--max-observation-gap-ms", type=lambda value: parse_gap_ms(value, "maximum"),
                         metavar="MILLISECONDS",
                         help="require a nonnegative recorded UTC observation gap at most this many milliseconds")
+    parser.add_argument("--include-observation-gap", action="store_true",
+                        help="include the signed recorded UTC gap as a decimal string in nanoseconds")
     guard = parser.add_mutually_exclusive_group()
     guard.add_argument("--require-unchanged", action="store_true",
                        help="exit 3 after reporting a valid comparison with any nonzero delta")
@@ -138,7 +145,8 @@ def main(argv=None):
         after = read_snapshot(args.after)
         stage = "snapshot comparison"
         result = compare_snapshots(before, after, require_forward_time=args.require_forward_time,
-                                   min_gap_ms=args.min_observation_gap_ms, max_gap_ms=args.max_observation_gap_ms)
+                                   min_gap_ms=args.min_observation_gap_ms, max_gap_ms=args.max_observation_gap_ms,
+                                   include_gap=args.include_observation_gap)
         if args.output is not None:
             stage = "output report"
             save_new_snapshot(args.output, result)

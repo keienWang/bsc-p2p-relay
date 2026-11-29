@@ -307,6 +307,13 @@ them. A minimum above the maximum is a usage error (exit `2`). The maximum
 bounds only the difference between recorded UTC timestamps; it does not check
 when either snapshot was taken relative to the current time.
 
+To include the exact recorded window in JSON consumed by another tool, add
+`--include-observation-gap`. The opt-in `observation_gap_ns` field is a signed
+decimal string (after minus before), so JSON clients with binary floating-point
+numbers do not round the nanoseconds. It is omitted by default. Without a time
+guard, zero and negative values remain valid comparisons; this option neither
+changes the exit codes nor measures monotonic elapsed time.
+
 ### Assert sampled counters did not change
 
 ```sh
