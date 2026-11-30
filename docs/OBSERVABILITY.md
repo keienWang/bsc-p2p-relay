@@ -472,6 +472,13 @@ parent is rejected before GET; filesystem publication errors exit `1`.
 As with statistics capture, the parent must support same-directory hard links.
 Publication is an atomic create without overwriting, not a durability guarantee.
 
+Add `--ready-only` to `--output FILE` when a newly created file should indicate
+that the local readiness gate passed. Only exit `0` publishes the snapshot in
+this mode. Exit `3` still means a valid observation did not meet the peer
+threshold or consecutive-sample requirement, but it does not create the file.
+Use a new filename for each check; a saved success does not prove current
+readiness.
+
 No proxy, redirect, submission, peer dial, or external RPC is requested by
 this tool. As with any `/readyz` request, Relay may prune already-expired cache
 entries while producing the health response. It does not establish delivery

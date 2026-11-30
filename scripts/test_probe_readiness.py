@@ -331,10 +331,32 @@ class ProbeReadinessTest(unittest.TestCase):
 
             self.assertEqual(paths, ["/readyz"] * len(cases))
             paths.clear()
+            no_file = subprocess.run(command + ["--ready-only"], cwd=root,
+                                     capture_output=True, text=True, timeout=5)
+            self.assertEqual((no_file.returncode, no_file.stdout, paths), (2, "", []))
+            self.assertIn("--ready-only requires --output", no_file.stderr)
+
+            for name, status, payload, code, extra in (
+                ("gate-pass.json", 200, ready, 0, ()),
+                ("gate-unready.json", 503, zero, 3, ()),
+                ("gate-below.json", 200, ready, 3, ("--min-ready-peers", "2")),
+                ("gate-wrong.json", 200, ready, 1, ("--expect-network", "testnet")),
+            ):
+                with self.subTest(name=name):
+                    responses.put((status, json.dumps(payload).encode()))
+                    observed = run(name, "--ready-only", *extra)
+                    self.assertEqual((observed.returncode, observed.stdout), (code, ""), observed.stderr)
+                    path = root / name
+                    if code == 0:
+                        self.assertEqual(json.loads(path.read_bytes()), payload)
+                    else:
+                        self.assertFalse(path.exists())
+            self.assertEqual(paths, ["/readyz"] * 4)
+            paths.clear()
             previous = (root / "ready.json").read_bytes()
             for path in ("ready.json", "missing/record.json"):
                 with self.subTest(path=path):
-                    rejected = run(path)
+                    rejected = run(path, "--ready-only")
                     self.assertEqual((rejected.returncode, rejected.stdout), (1, ""))
                     self.assertIn("readiness unavailable:", rejected.stderr)
             self.assertEqual((root / "ready.json").read_bytes(), previous)
@@ -342,7 +364,7 @@ class ProbeReadinessTest(unittest.TestCase):
 
             raced = root / "race.json"
             responses.put((200, json.dumps(ready).encode(), lambda: raced.write_bytes(b"concurrent result")))
-            rejected = run(raced.name)
+            rejected = run(raced.name, "--ready-only")
             self.assertEqual((rejected.returncode, rejected.stdout), (1, ""))
             self.assertIn("readiness unavailable:", rejected.stderr)
             self.assertEqual(raced.read_bytes(), b"concurrent result")
@@ -385,6 +407,23 @@ class ProbeReadinessTest(unittest.TestCase):
             self.assertEqual((streak.returncode, streak.stdout, paths), (3, "", ["/readyz"] * 3))
             self.assertIn("1/2 consecutive ready", streak.stderr)
             self.assertEqual(json.loads((root / "flapping.json").read_bytes()), enough)
+
+            paths.clear()
+            for status, sample in ((200, enough), (503, zero), (200, enough)):
+                add(status, sample)
+            guarded = run("--attempts", "3", "--total-deadline", "2", "--min-ready-peers", "2",
+                          "--consecutive-ready", "2", "--output", "gated-flap.json", "--ready-only")
+            self.assertEqual((guarded.returncode, guarded.stdout, paths), (3, "", ["/readyz"] * 3))
+            self.assertIn("1/2 consecutive ready", guarded.stderr)
+            self.assertFalse((root / "gated-flap.json").exists())
+
+            paths.clear()
+            add(200, enough)
+            add(200, enough)
+            recovered = run("--attempts", "3", "--total-deadline", "2", "--min-ready-peers", "2",
+                            "--consecutive-ready", "2", "--output", "gated-recovered.json", "--ready-only")
+            self.assertEqual((recovered.returncode, recovered.stdout, paths), (0, "", ["/readyz"] * 2))
+            self.assertEqual(json.loads((root / "gated-recovered.json").read_bytes()), enough)
 
             for final, code, name in (
                 ((200, enough), 0, "recovered.json"),

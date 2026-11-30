@@ -170,7 +170,11 @@ def main(argv=None):
                         help="retry loopback connection refusal; requires multiple attempts and a total deadline")
     parser.add_argument("--output", type=pathlib.Path, metavar="FILE",
                         help="save the validated observation to a new file instead of stdout")
+    parser.add_argument("--ready-only", action="store_true",
+                        help="create the output file only when the readiness gate passes; requires --output")
     args = parser.parse_args(argv)
+    if args.ready_only and args.output is None:
+        parser.error("--ready-only requires --output")
     if args.retry_interval_ms is not None and args.attempts < 2:
         parser.error("an explicit retry interval requires --attempts above 1")
     if args.consecutive_ready > args.attempts:
@@ -183,14 +187,15 @@ def main(argv=None):
         if args.output is not None:
             check_capture_destination(args.output)
         result, consecutive = observe_readiness(args)
-        if args.output is not None:
+        passed = consecutive >= args.consecutive_ready
+        if args.output is not None and (passed or not args.ready_only):
             save_new_snapshot(args.output, result)
     except OBSERVATION_ERRORS as error:
         print(f"readiness unavailable: {error}", file=sys.stderr)
         return 1
     if args.output is None:
         print(json.dumps(result, sort_keys=True))
-    if consecutive >= args.consecutive_ready:
+    if passed:
         return 0
     if args.consecutive_ready > 1:
         print(f"readiness threshold not sustained: {consecutive}/{args.consecutive_ready} consecutive ready samples",
