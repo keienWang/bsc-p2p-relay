@@ -91,6 +91,36 @@ class SmokeEntrypointTest(unittest.TestCase):
             self.assert_smoke_failure(self.invoke(work, "./guarded"),
                                       "CLI positional arguments did not fail before startup")
 
+    def test_required_ipv6_cannot_succeed_via_skip(self):
+        code = textwrap.dedent("""
+            import sys
+            from unittest.mock import patch
+            from smoke import check_observation, cli
+            with patch("smoke.ipv6_loopback_available", return_value=False), patch(
+                "smoke.check_cli_rejections"
+            ), patch("smoke.check_configuration_cli"), patch(
+                "smoke.check_occupied_ports_cli"
+            ), patch("smoke.check_configured_drain_cli"), patch(
+                "smoke.check_statistics_restart"
+            ), patch("smoke.check_observation") as check:
+                # Keep the actual IPv6 check, but no IPv4 children are needed
+                # to test the real CLI argument and exit-status plumbing.
+                check.side_effect = lambda *a, **k: check_observation(*a, **k) if k.get("ipv6") else None
+                sys.exit(cli(sys.argv[1:]))
+        """)
+        executable = str(pathlib.Path(sys.executable).resolve())
+        for extra, status in (([], 0), (["--require-ipv6"], 1)):
+            with self.subTest(extra=extra):
+                result = subprocess.run([sys.executable, "-O", "-c", code, executable, *extra],
+                                        cwd=os.path.dirname(__file__), capture_output=True,
+                                        text=True, timeout=5, check=False)
+                self.assertEqual(result.returncode, status, result.stderr)
+                if status:
+                    self.assert_smoke_failure(result, "IPv6 loopback is required but unavailable")
+                else:
+                    self.assertIn("SKIP: IPv6 loopback", result.stdout)
+                    self.assertEqual(result.stderr, "")
+
     def assert_smoke_failure(self, result, detail):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("relay smoke failed:", result.stderr)

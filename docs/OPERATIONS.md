@@ -157,9 +157,10 @@ data files:
 python3 scripts/smoke.py ./bin/bsc-relay
 ```
 
-The script accepts exactly one executable path. Use `--help` to see its usage.
-An invalid invocation reports a usage error; a failed check reports the reason
-on standard error and exits nonzero.
+The script accepts exactly one executable path. Use `--require-ipv6` when
+dual-stack evidence is required: lack of `[::1]` fails the check instead of
+printing a skip. A failed check reports the reason on standard error and exits
+nonzero. Use `--help` to see the usage.
 
 Before that local startup, the smoke checks six positional-argument rejection
 cases against the same binary. These cases put an invalid API address before

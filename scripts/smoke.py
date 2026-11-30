@@ -274,7 +274,7 @@ def check_delta_cli(work, before, after, validations):
         raise AssertionError("offline statistics delta disagrees with the relay smoke outcomes")
 
 
-def main(binary):
+def main(binary, *, require_ipv6=False):
     binary = str(pathlib.Path(binary).resolve())
     with tempfile.TemporaryDirectory(prefix="relay-cli-smoke-") as work:
         check_cli_rejections(binary, work)
@@ -285,7 +285,7 @@ def main(binary):
             raise AssertionError("CLI rejection left persistent data files")
     check_observation(binary, observe_only=False)
     check_observation(binary, observe_only=True)
-    check_observation(binary, observe_only=True, ipv6=True)
+    check_observation(binary, observe_only=True, ipv6=True, require_ipv6=require_ipv6)
     check_statistics_restart(binary)
 
 
@@ -443,8 +443,10 @@ def check_configured_drain_cli(binary, work):
     print("PASS: configured HTTP drain timeout closes the owned local connection and reports failure")
 
 
-def check_observation(binary, observe_only, ipv6=False):
+def check_observation(binary, observe_only, ipv6=False, *, require_ipv6=False):
     if ipv6 and not ipv6_loopback_available():
+        if require_ipv6:
+            raise RuntimeError("IPv6 loopback is required but unavailable on this host")
         print("SKIP: IPv6 loopback is not available on this host")
         return
     host = "::1" if ipv6 else "127.0.0.1"
@@ -526,12 +528,14 @@ def check_statistics_restart(binary):
 def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=pathlib.Path, help="path to the locally built Relay executable")
+    parser.add_argument("--require-ipv6", action="store_true",
+                        help="fail instead of skipping if IPv6 loopback is unavailable")
     args = parser.parse_args(argv)
     try:
         binary = args.binary.resolve(strict=True)
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise ValueError("binary must be an executable regular file")
-        main(binary)
+        main(binary, require_ipv6=args.require_ipv6)
     except (OSError, ValueError, AssertionError, RuntimeError,
             subprocess.SubprocessError, http.client.HTTPException) as error:
         print(f"relay smoke failed: {error}", file=sys.stderr)
