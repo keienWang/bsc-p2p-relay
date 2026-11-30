@@ -15,6 +15,11 @@ case "$mode" in
   --failure-probe) run='^TestUniqueCapacityFailureReport$'; timeout=30s; export RELAY_UNIQUE_FAILURE_PROBE=1; unset RELAY_UNIQUE_DEFAULTS ;;
   *) printf '%s\n' "$usage" >&2; exit 2 ;;
 esac
+if [[ "$mode" == --failure-probe ]]; then
+    # Failures before the Go test or while writing the status file must not
+    # look like the verified intentional exit. Explicit exit below is unchanged.
+    trap 'echo "ERROR: intentional failure probe setup or artifact write failed" >&2; exit 2' ERR
+fi
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo 'python3 is required to validate report.json' >&2; exit 2; }
 source scripts/load_lock.sh
@@ -35,23 +40,38 @@ export RELAY_UNIQUE_REPORT="$output/report.json"
 printf 'Report and log directory: %s\n' "$output"
 args=(-p=1 -count=1 -timeout="$timeout" -run="$run" -v)
 if [[ "${RELAY_UNIQUE_RACE:-0}" == 1 ]]; then args+=(-race); fi
-set +e
-go test "${args[@]}" ./internal/relay 2>&1 | tee "$output/test.log"
-statuses=("${PIPESTATUS[@]}")
-set -e
+# The pipeline is conditional so an expected nonzero cannot trigger ERR
+# before both component statuses are captured.
+if go test "${args[@]}" ./internal/relay 2>&1 | tee "$output/test.log"; then
+    statuses=("${PIPESTATUS[@]}")
+else
+    statuses=("${PIPESTATUS[@]}")
+fi
 test_status=${statuses[0]}
 log_status=${statuses[1]}
 status=$test_status
 summary_fd=1
 if (( log_status != 0 )); then
-    if (( status == 0 )); then status=$log_status; fi
+    if [[ "$mode" == --failure-probe ]]; then status=2
+    elif (( status == 0 )); then status=$log_status; fi
     printf 'ERROR: log capture failed (tee exit %s); test exit=%s; log may be incomplete\n' \
         "$log_status" "$test_status" >&2
     summary_fd=2
-elif (( status == 0 )) && [[ "$mode" == --failure-probe ]]; then
-    echo 'ERROR: intentional failure probe unexpectedly exited zero' >&2
-    status=2
-    summary_fd=2
+elif [[ "$mode" == --failure-probe ]]; then
+    if (( test_status != 1 )); then
+        if (( test_status == 0 )); then
+            echo 'ERROR: intentional failure probe unexpectedly exited zero' >&2
+        else
+            printf 'ERROR: intentional failure probe Go test exited %s, expected 1\n' "$test_status" >&2
+        fi
+        status=2
+        summary_fd=2
+    elif ! python3 scripts/check_load_report.py unique "$output/report.json" --unique-mode failure-probe; then
+        status=2
+        summary_fd=2
+    else
+        echo 'Verified intentional HTTP-500 failure evidence (exit 1).'
+    fi
 elif (( status == 0 )) && ! python3 scripts/check_load_report.py unique "$output/report.json" --unique-mode "${mode#--}"; then
     # A zero Go status and a captured log do not establish usable evidence.
     status=1

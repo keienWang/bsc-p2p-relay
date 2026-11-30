@@ -159,6 +159,37 @@ esac
                                   diagnostic=diagnostic, options=(mode,), should_pass=diagnostic is None,
                                   report_error_status=2 if mode == "--failure-probe" else 1)
 
+    def test_probe_setup_failure_is_not_the_deliberate_exit_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake_go = Path(directory) / "go"
+            fake_go.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake_go.chmod(0o700)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                       HOME=directory, TMPDIR=directory)
+            result = subprocess.run(["bash", str(SCRIPTS / "run_unique_capacity.sh"), "--failure-probe"],
+                                    env=env, capture_output=True, text=True, timeout=10, check=False)
+            self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+            self.assertIn("intentional failure probe setup or artifact write failed", result.stderr)
+
+    def test_probe_exit_one_requires_the_injected_failure_evidence(self):
+        for kind, diagnostic in (
+            ("failure_verified", "Verified intentional HTTP-500 failure evidence"),
+            ("missing", "required report.json is missing"),
+            ("failure_passed", "does not record a failed injected HTTP-500"),
+            ("failure_wrong_status", "does not record exactly one invalid HTTP 500"),
+            ("failure_wrong_ledger", "does not retain the failed per-hash ledger"),
+        ):
+            with self.subTest(kind=kind):
+                self.check_result("run_unique_capacity.sh", 1, 0, report_kind=kind,
+                                  options=("--failure-probe",), diagnostic=diagnostic,
+                                  expected_probe_status=1 if kind == "failure_verified" else 2)
+        self.check_result("run_unique_capacity.sh", 17, 0, report_kind="failure_verified",
+                          options=("--failure-probe",), diagnostic="exited 17, expected 1",
+                          expected_probe_status=2)
+        self.check_result("run_unique_capacity.sh", 1, 23, report_kind="failure_verified",
+                          options=("--failure-probe",), diagnostic="log capture failed",
+                          expected_probe_status=2)
+
     def test_original_failure_takes_precedence_when_report_missing(self):
         for wrapper in ("run_relay_soak.sh", "run_unique_capacity.sh"):
             for test_status, tee_status in ((17, 0), (0, 23), (17, 23)):
@@ -166,7 +197,7 @@ esac
                     self.check_result(wrapper, test_status, tee_status, report_kind="missing")
 
     def check_result(self, wrapper, test_status, tee_status, *, report_kind="valid", diagnostic=None,
-                     options=(), should_pass=None, report_error_status=1):
+                     options=(), should_pass=None, report_error_status=1, expected_probe_status=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stubs = root / "bin"
@@ -195,7 +226,7 @@ case "$1" in
                     done
                 fi
                 printf '{"harness_revision":"%s","synthetic_only":true,%s}\n' "$revision" "$metrics" > "$report";;
-            missing_scenario|failed_scenario|valid_default|wrong_mode|failure_passed)
+            missing_scenario|failed_scenario|valid_default|wrong_mode|failure_passed|failure_verified|failure_wrong_status|failure_wrong_ledger)
                 python3 - "$report" "$TEST_REPORT_KIND" <<'FIXTURE'
 import json
 import sys
@@ -211,8 +242,20 @@ elif kind == "valid_default":
     scenarios = {"TestUniqueCapacityDefaultTTL/default_120s_ttl": {"passed": True}}
 elif kind == "failure_passed":
     scenarios = {"TestUniqueCapacityFailureReport/injected_500": {"passed": True}}
+passed = True
+if kind in ("failure_verified", "failure_wrong_status", "failure_wrong_ledger"):
+    passed = False
+    status = "503" if kind == "failure_wrong_status" else "500"
+    ledger = {} if kind == "failure_wrong_ledger" else {
+        "0x" + "ab"*32: {"attempts": 1, "retry_attempts": 0, "first_offer_phase": "new_injected_500",
+                        "first_offer_status": 500, "last_attempt_status": 500, "first_offer_valid_response": False,
+                        "last_attempt_valid_response": False, "queue_admissions": 0}}
+    scenarios = {"TestUniqueCapacityFailureReport/injected_500": {
+        "passed": False, "http": {"attempts": 1, "offered_unique_hashes": 1, "responses": 1,
+                                  "invalid_responses": 1, "queue_admissions": 0, "accepted_202": 0,
+                                  "response_statuses": {status: 1}}, "per_hash_ledger": ledger}}
 with open(path, "w", encoding="utf-8") as out:
-    json.dump(dict(synthetic_only=True, harness_revision="unique-capacity-v1", passed=True, **scenarios), out)
+    json.dump(dict(synthetic_only=True, harness_revision="unique-capacity-v1", passed=passed, **scenarios), out)
 FIXTURE
                 ;;
             truncated) printf '{"harness_revision":' > "$report";;
@@ -290,6 +333,14 @@ exec "$TEST_REAL_TEE" "$@"
             valid = report_kind == "valid" if should_pass is None else should_pass
             invalid_report = not test_status and not tee_status and not valid
             expected = test_status or tee_status or (report_error_status if invalid_report else 0)
+            if expected_probe_status is not None:
+                expected = expected_probe_status
+                self.assertEqual(result.returncode, expected, (result.stdout, result.stderr))
+                self.assertEqual((report / "exit-code.txt").read_text(), f"{expected}\n")
+                output = result.stdout if expected == 1 else result.stderr
+                self.assertIn(diagnostic, output)
+                self.assertIn(f"Exit={expected};", output)
+                return
             self.assertEqual(result.returncode, expected, (result.stdout, result.stderr))
             self.assertEqual((report / "exit-code.txt").read_text(), f"{expected}\n")
             if invalid_report:

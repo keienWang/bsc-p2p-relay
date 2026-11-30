@@ -298,7 +298,11 @@ This command **must exit 1**, with `passed=false`, one offered hash/attempt,
 one invalid HTTP 500, no admitted queue items and a retained per-hash ledger.
 It runs alone, is skipped by ordinary tests, and is not a performance sample.
 It does not retry or convert the deliberate failure into a passing experiment.
-If Go unexpectedly exits zero in this mode, the wrapper exits 2 instead.
+Exit 1 is reserved for the deliberate HTTP-500 failure with verified JSON
+counter and per-hash evidence. If Go exits with another status, log capture
+fails, initial setup fails, or the required evidence is missing or inconsistent,
+the wrapper exits 2 and reports the reason. Ordinary and default-TTL runs keep their own exit
+behavior.
 
 ## Opt-in default-120s experiment
 

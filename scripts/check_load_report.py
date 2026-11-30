@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Check that a successful isolated load run produced readable local evidence."""
+"""Check that an isolated load run produced the expected local evidence."""
 import argparse
 import json
 import os
 import pathlib
+import re
 import stat
 import sys
 
 MAX_REPORT_BYTES = 4 * 1024 * 1024
+FAILURE_SCENARIO = "TestUniqueCapacityFailureReport/injected_500"
 REVISIONS = {"soak": "http-fail-closed-v2", "unique": "unique-capacity-v1"}
 
 UNIQUE_SCENARIOS = {
@@ -18,6 +20,7 @@ UNIQUE_SCENARIOS = {
         "continuous_unique_short_ttl",
     )),
     "default-ttl": ("TestUniqueCapacityDefaultTTL/default_120s_ttl",),
+    "failure-probe": (FAILURE_SCENARIO,),
 }
 
 
@@ -53,6 +56,34 @@ def read_report(path):
     return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
+def exact_counts(obj, expected):
+    return type(obj) is dict and all(type(obj.get(key)) is int and obj[key] == value
+                                     for key, value in expected.items())
+
+
+def validate_failure_probe(report):
+    result = report.get(FAILURE_SCENARIO)
+    if report.get("passed") is not False or type(result) is not dict or result.get("passed") is not False:
+        raise ValueError("required report.json does not record a failed injected HTTP-500 scenario")
+    http = result.get("http")
+    if (not exact_counts(http, {"attempts": 1, "offered_unique_hashes": 1, "responses": 1,
+                                "invalid_responses": 1, "accepted_202": 0, "queue_admissions": 0})
+            or not exact_counts(http.get("response_statuses"), {"500": 1})
+            or len(http["response_statuses"]) != 1):
+        raise ValueError("required report.json does not record exactly one invalid HTTP 500 without admission")
+    ledger = result.get("per_hash_ledger")
+    if type(ledger) is not dict or len(ledger) != 1:
+        raise ValueError("required report.json does not retain the failed per-hash ledger")
+    key, attempt = next(iter(ledger.items()))
+    if (not re.fullmatch(r"0x[0-9a-f]{64}", key)
+            or not exact_counts(attempt, {"attempts": 1, "retry_attempts": 0, "first_offer_status": 500,
+                                          "last_attempt_status": 500, "queue_admissions": 0})
+            or attempt.get("first_offer_phase") != "new_injected_500"
+            or attempt.get("first_offer_valid_response") is not False
+            or attempt.get("last_attempt_valid_response") is not False):
+        raise ValueError("required report.json does not retain the failed per-hash ledger")
+
+
 def validate_report(report, harness, unique_mode="short"):
     if (type(report) is not dict or report.get("harness_revision") != REVISIONS[harness]
             or report.get("synthetic_only") is not True):
@@ -71,6 +102,8 @@ def validate_report(report, harness, unique_mode="short"):
             raise ValueError("required report.json lacks a soak expiry and queue-full result")
         if expiry.get("passed") is not True or expiry.get("partial_due_to_early_failure", False) is not False:
             raise ValueError("required report.json does not record a successful soak result: expiry_and_queue_full")
+    elif unique_mode == "failure-probe":
+        validate_failure_probe(report)
     else:
         if report.get("passed") is not True:
             raise ValueError("required report.json does not record a successful unique-capacity result")
