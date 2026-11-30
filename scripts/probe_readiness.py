@@ -111,6 +111,15 @@ def remaining_seconds(deadline):
     return remaining
 
 
+def may_retry_transport(error, args):
+    if args.retry_early_disconnect and isinstance(error, http.client.RemoteDisconnected):
+        return True  # EOF before any HTTP status, not an incomplete body.
+    return (args.retry_connection_refused
+            and type(error) is urllib.error.URLError
+            and isinstance(error.reason, ConnectionRefusedError)
+            and error.reason.errno == errno.ECONNREFUSED)
+
+
 def observe_readiness(args):
     deadline = None if args.total_deadline is None else time.monotonic() + args.total_deadline
     delay = (args.retry_interval_ms or DEFAULT_RETRY_INTERVAL_MS) / 1000
@@ -125,10 +134,7 @@ def observe_readiness(args):
             result = probe(args.api, fetch_deadline)
         except OBSERVATION_ERRORS as error:
             remaining_seconds(deadline)  # Report the total deadline if it has elapsed.
-            if not (args.retry_connection_refused and attempt < args.attempts
-                    and type(error) is urllib.error.URLError
-                    and isinstance(error.reason, ConnectionRefusedError)
-                    and error.reason.errno == errno.ECONNREFUSED):
+            if attempt >= args.attempts or not may_retry_transport(error, args):
                 raise
             consecutive = 0
         else:
@@ -168,6 +174,8 @@ def main(argv=None):
                              f"{MAX_RETRY_INTERVAL_MS} ms, default {DEFAULT_RETRY_INTERVAL_MS})")
     parser.add_argument("--retry-connection-refused", action="store_true",
                         help="retry loopback connection refusal; requires multiple attempts and a total deadline")
+    parser.add_argument("--retry-early-disconnect", action="store_true",
+                        help="retry a connection closed before the HTTP status; requires multiple attempts and a total deadline")
     parser.add_argument("--output", type=pathlib.Path, metavar="FILE",
                         help="save the validated observation to a new file instead of stdout")
     parser.add_argument("--ready-only", action="store_true",
@@ -181,6 +189,8 @@ def main(argv=None):
         parser.error("--consecutive-ready cannot exceed --attempts")
     if args.retry_connection_refused and (args.attempts < 2 or args.total_deadline is None):
         parser.error("--retry-connection-refused requires --attempts above 1 and --total-deadline")
+    if args.retry_early_disconnect and (args.attempts < 2 or args.total_deadline is None):
+        parser.error("--retry-early-disconnect requires --attempts above 1 and --total-deadline")
     if args.attempts > 1 and args.fetch_deadline is None and args.total_deadline is None:
         parser.error("--attempts above 1 requires --fetch-deadline or --total-deadline")
     try:

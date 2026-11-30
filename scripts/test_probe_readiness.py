@@ -181,6 +181,76 @@ class ProbeReadinessTest(unittest.TestCase):
                     server.shutdown()
                     thread.join(timeout=5)
 
+    @unittest.skipUnless(hasattr(signal, "setitimer"), "readiness deadlines require POSIX")
+    def test_opt_in_retries_close_before_status_and_resets_readiness(self):
+        responses = queue.Queue()
+        paths = []
+        ready = health(ready_peers=1, connected_peers=1)
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                kind = responses.get_nowait()
+                if kind == "closed":
+                    self.close_connection = True
+                    return
+                payload = json.dumps(ready if kind == "ready" else {"error": "not readiness"}).encode()
+                self.send_response(200)
+                for key, value in (("Content-Type", "application/json"), ("Cache-Control", "no-store"),
+                                   ("X-Content-Type-Options", "nosniff"), ("Content-Length", str(len(payload)))):
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                script = pathlib.Path(__file__).resolve().with_name("probe_readiness.py")
+                command = [sys.executable, "-O", str(script), f"127.0.0.1:{server.server_port}"]
+
+                def run(sequence, *options):
+                    paths.clear()
+                    for reply in sequence:
+                        responses.put(reply)
+                    try:
+                        return subprocess.run(command + list(options), cwd=root,
+                                              capture_output=True, text=True, timeout=5, check=False)
+                    finally:
+                        while not responses.empty():
+                            responses.get_nowait()
+
+                mode = "--retry-early-disconnect"
+                output = ("--output", "observation.json", "--ready-only")
+                for invalid in ((), ("--attempts", "2", "--fetch-deadline", "1")):
+                    bad = run([], *invalid, mode)
+                    self.assertEqual((bad.returncode, paths), (2, []))
+                    self.assertIn("requires --attempts above 1 and --total-deadline", bad.stderr)
+                baseline = ("--attempts", "3", "--total-deadline", "3", "--consecutive-ready", "2")
+                default = run(["closed", "ready"], *baseline, "--retry-connection-refused")
+                self.assertEqual((default.returncode, paths), (1, ["/readyz"]))
+                no_streak = run(["ready", "closed", "ready"], *baseline, *output, mode)
+                self.assertEqual((no_streak.returncode, paths), (3, ["/readyz"] * 3), no_streak.stderr)
+                self.assertIn("1/2 consecutive ready samples", no_streak.stderr)
+                self.assertFalse((root / "observation.json").exists())
+                malformed = run(["bad", "ready"], *baseline, *output, mode)
+                self.assertEqual((malformed.returncode, paths), (1, ["/readyz"]))
+                self.assertIn("unexpected readiness object fields", malformed.stderr)
+                exhausted = run(["closed"] * 3, *baseline, *output, mode)
+                self.assertEqual((exhausted.returncode, paths), (1, ["/readyz"] * 3))
+                self.assertFalse((root / "observation.json").exists())
+                recovered = run(["closed", "ready", "ready"], *baseline, *output, mode)
+                self.assertEqual((recovered.returncode, recovered.stderr, paths),
+                                 (0, "", ["/readyz"] * 3))
+                self.assertEqual(json.loads((root / "observation.json").read_bytes()), ready)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
     def test_loopback_cli_distinguishes_unready_from_unavailable(self):
         responses = queue.Queue()
         paths = []

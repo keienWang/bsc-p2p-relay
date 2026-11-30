@@ -452,7 +452,7 @@ To avoid treating a single good sample as recovery, add
 `--consecutive-ready 2` to require two successive samples at or above
 `--min-ready-peers`. The count cannot exceed `--attempts`. The probe uses the same
 delay between samples until the streak is met; a below-threshold sample or a
-retryable connection refusal resets the streak. A valid final sample is still
+retryable transport failure resets the streak. A valid final sample is still
 reported on exit `3` if the streak is too short, even when that sample alone meets
 the threshold. In this mode stderr reports the final streak on exit `3`. This
 checks the sampled count, not continuity or identity of individual sessions.
@@ -463,6 +463,13 @@ and a total deadline. A refused connection consumes an attempt just like a
 GET and uses the same delay. Exhausted refusals exit `1` without reporting an
 earlier sample. It does not retry transport timeouts, other transport
 failures, unexpected HTTP responses or invalid observations.
+
+If the listener accepts a connection during restart but closes before sending
+an HTTP status, opt in with `--retry-early-disconnect`. It can be combined
+with `--retry-connection-refused` and requires the same attempt and total
+deadline bounds. Early disconnects consume an attempt and reset the readiness
+streak. Incomplete bodies, invalid observations, and timeouts still fail
+immediately; the final exhausted transport error exits `1` without publishing.
 
 To preserve a snapshot without truncating a prior file through shell
 redirection, use a new filename:
