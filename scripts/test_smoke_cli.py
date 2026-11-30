@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from smoke import (MAX_STARTUP_LOG_BYTES, check_cli_rejections, check_observation,
-                   check_occupied_ports_cli,
+                   check_configured_drain_cli, check_occupied_ports_cli,
                    ipv6_loopback_available, running_local_relay, startup_endpoint,
                    wait_startup_endpoint)
 
@@ -269,6 +269,36 @@ class StartupCleanupSmokeTest(unittest.TestCase):
                 with running_local_relay("/fixture/bsc-relay", "/fixture/work",
                                          "127.0.0.1", "127.0.0.1:0", True):
                     self.assertEqual(children[0].wait(timeout=5), 0)
+
+    def test_drain_probe_requires_a_live_child_at_signal_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real_popen = subprocess.Popen
+            child = None
+
+            def launch(_command, **kwargs):
+                nonlocal child
+                # This fixture produces a plausible timeout diagnostic but
+                # intentionally exits before a signal could cause a drain.
+                line = '2026/11/30 00:00:00 ERROR relay stopped error="shut down HTTP API: context deadline exceeded"'
+                child = real_popen([sys.executable, "-c", f"print({line!r}); raise SystemExit(1)"], **kwargs)
+                return child
+
+            def endpoint(*_args):
+                self.assertEqual(child.wait(timeout=5), 1)
+                return "127.0.0.1:12345", 12345
+
+            with mock.patch("smoke.subprocess.Popen", side_effect=launch), \
+                    mock.patch("smoke.wait_startup_endpoint", side_effect=endpoint), \
+                    mock.patch("smoke.socket.create_connection") as socket_factory, \
+                    mock.patch("smoke.urllib.request.build_opener") as opener_factory, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                stalled = socket_factory.return_value.__enter__.return_value
+                stalled.recv.return_value = b""
+                opener_factory.return_value.open.return_value.__enter__.return_value.status = 200
+                with self.assertRaisesRegex(RuntimeError, "relay exited with status 1 before SIGTERM"):
+                    check_configured_drain_cli("/fixture/bsc-relay", directory)
+                stalled.recv.assert_not_called()
+                self.assertEqual(output.getvalue(), "")
 
     def test_fixed_rebind_requires_owned_endpoint_before_probe(self):
         for endpoint, failure, poll in (

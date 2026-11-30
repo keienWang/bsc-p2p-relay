@@ -355,6 +355,16 @@ def wait_startup_endpoint(process, log, host, observe_only):
         time.sleep(0.05)
 
 
+def terminate_running_relay(process):
+    # Popen.send_signal can silently do nothing for an exited child. Neither
+    # a pre-existing zero nor a pre-existing drain error qualifies SIGTERM.
+    prior_exit = process.poll()
+    if prior_exit is not None:
+        raise RuntimeError(f"relay exited with status {prior_exit} before SIGTERM")
+    process.send_signal(signal.SIGTERM)
+    return process.wait(timeout=10)
+
+
 @contextlib.contextmanager
 def running_local_relay(binary, work, host, bind, observe_only):
     with tempfile.TemporaryFile() as log:
@@ -368,13 +378,7 @@ def running_local_relay(binary, work, host, bind, observe_only):
             if not bind.endswith(":0") and api != bind:
                 raise AssertionError("relay startup did not report the requested fixed loopback address")
             yield api, port
-            # Popen.send_signal may silently do nothing for an exited child.
-            # A pre-existing zero status is not evidence of graceful shutdown.
-            prior_exit = process.poll()
-            if prior_exit is not None:
-                raise RuntimeError(f"relay exited with status {prior_exit} before SIGTERM")
-            process.send_signal(signal.SIGTERM)
-            exit_code = process.wait(timeout=10)
+            exit_code = terminate_running_relay(process)
             require(exit_code == 0, f"relay exited with status {exit_code} after SIGTERM")
         finally:
             if process.poll() is None:
@@ -426,8 +430,7 @@ def check_configured_drain_cli(binary, work):
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 with opener.open(f"http://{api}/healthz", timeout=2) as control:
                     require(control.status == 200, "HTTP drain fixture did not observe a healthy relay")
-                process.send_signal(signal.SIGTERM)
-                exit_code = process.wait(timeout=10)
+                exit_code = terminate_running_relay(process)
                 details = os.pread(log.fileno(), MAX_STARTUP_LOG_BYTES + 1, 0)
                 require(len(details) <= MAX_STARTUP_LOG_BYTES, "HTTP drain fixture exceeded log budget")
                 require(exit_code == 1 and b"shut down HTTP API: context deadline exceeded" in details,
