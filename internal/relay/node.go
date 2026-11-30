@@ -55,6 +55,12 @@ type pooledReply struct {
 	hashes    []common.Hash
 }
 
+// pooledResponse preserves the ETH/68 RLP shape [request ID, transactions]
+// without boxing the ID and transaction slice separately.
+type pooledResponse struct {
+	RequestID    uint64
+	Transactions types.Transactions
+}
 type peerSession struct {
 	sentNextSweep   time.Time // Protected by Node.submitMu.
 	sentExpiryFloor time.Time // <= every deadline while sent is nonempty; may be stale after a deletion.
@@ -588,7 +594,7 @@ func (n *Node) outboundData(out outbound) any {
 	if !ok {
 		return out.data
 	}
-	return []any{reply.requestID, n.cache.pooledTransactions(reply.hashes, time.Now(), maxRequestMessage/2)}
+	return pooledResponse{reply.requestID, n.cache.pooledTransactions(reply.hashes, time.Now(), maxRequestMessage/2)}
 }
 
 // Periodic maintenance also releases expired per-peer hash metadata while idle.

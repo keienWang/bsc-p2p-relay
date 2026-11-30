@@ -125,6 +125,19 @@ func TestPooledReplyBatchAllocations(t *testing.T) {
 	}
 }
 
+func TestEmptyPooledReplyAssemblyAllocationBudget(t *testing.T) {
+	n := loadNode(t, 512, 0, 1)
+	out := outbound{code: eth.PooledTransactionsMsg, data: pooledReply{
+		requestID: 0x123456789abcdef, hashes: []common.Hash{{1}, {2}},
+	}}
+	var wire any // Force the assembled value to survive the timed closure.
+	got := testing.AllocsPerRun(100, func() { wire = n.outboundData(out) })
+	runtime.KeepAlive(wire)
+	if got > 1 {
+		t.Fatalf("empty pooled reply assembly allocated %.0f times, want at most 1", got)
+	}
+}
+
 func BenchmarkPooledReplyAssembly(b *testing.B) {
 	for _, tc := range []struct {
 		name  string
@@ -148,7 +161,7 @@ func BenchmarkPooledReplyAssembly(b *testing.B) {
 					}
 				}
 			}
-			out := outbound{code: eth.PooledTransactionsMsg, data: pooledReply{requestID: 1, hashes: hashes}}
+			out := outbound{code: eth.PooledTransactionsMsg, data: pooledReply{requestID: 0x123456789abcdef, hashes: hashes}}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
