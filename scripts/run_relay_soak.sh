@@ -13,9 +13,8 @@ if (( $# != 0 )); then
 fi
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo 'python3 is required to validate report.json' >&2; exit 2; }
-command -v flock >/dev/null || { echo 'flock is required to prevent concurrent soak processes' >&2; exit 2; }
-exec 9>"${TMPDIR:-/tmp}/bsc-relay-soak.lock"
-flock -n 9 || { echo 'Another relay soak is running; not starting competing load' >&2; exit 2; }
+source scripts/load_lock.sh
+acquire_relay_load_lock
 output=$(mktemp -d "${TMPDIR:-/tmp}/bsc-relay-soak.XXXXXX")
 export GOMAXPROCS="${GOMAXPROCS:-2}" GOTOOLCHAIN=local GOPROXY=off
 export RELAY_SOAK=1 RELAY_SOAK_DURATION="${RELAY_SOAK_DURATION:-5s}" RELAY_SOAK_SEED="${RELAY_SOAK_SEED:-20261110}" RELAY_SOAK_REPORT="$output/report.json"
@@ -27,7 +26,7 @@ export RELAY_SOAK=1 RELAY_SOAK_DURATION="${RELAY_SOAK_DURATION:-5s}" RELAY_SOAK_
  printf 'GOMAXPROCS=%s duration_per_scenario=%s seed=%s\n' "$GOMAXPROCS" "$RELAY_SOAK_DURATION" "$RELAY_SOAK_SEED"
  git rev-parse HEAD
  git status --short
- sha256sum internal/relay/soak*_test.go scripts/run_relay_soak.sh scripts/check_load_report.py
+ sha256sum internal/relay/soak*_test.go scripts/run_relay_soak.sh scripts/check_load_report.py scripts/load_lock.sh
  test ! -r /proc/loadavg || cat /proc/loadavg
 } > "$output/environment.txt"
 args=(-count=1 -timeout="${RELAY_SOAK_TIMEOUT:-3m}" -run='^TestSoak(MsgPipe|Quantiles)$' -v)

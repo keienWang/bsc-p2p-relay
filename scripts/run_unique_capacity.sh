@@ -17,10 +17,8 @@ case "$mode" in
 esac
 cd "$(dirname "$0")/.."
 command -v python3 >/dev/null || { echo 'python3 is required to validate report.json' >&2; exit 2; }
-command -v flock >/dev/null || { echo 'flock is required' >&2; exit 2; }
-# Share the existing soak lock: do not compete with the old occupancy workload.
-exec 9>"${TMPDIR:-/tmp}/bsc-relay-soak.lock"
-flock -n 9 || { echo 'Another relay load experiment is running; not starting competing load' >&2; exit 2; }
+source scripts/load_lock.sh
+acquire_relay_load_lock
 output=$(mktemp -d "${TMPDIR:-/tmp}/bsc-relay-unique.XXXXXX")
 export GOMAXPROCS=2 GOTOOLCHAIN=local GOPROXY=off
 export RELAY_UNIQUE_REPORT="$output/report.json"
@@ -31,7 +29,7 @@ export RELAY_UNIQUE_REPORT="$output/report.json"
   printf 'harness_revision=unique-capacity-v1\nmode=%s\nGOMAXPROCS=2\n' "$mode"
   git rev-parse HEAD
   git status --short
-  sha256sum internal/relay/unique_capacity*_test.go internal/relay/soak*_test.go scripts/run_unique_capacity.sh scripts/check_load_report.py
+  sha256sum internal/relay/unique_capacity*_test.go internal/relay/soak*_test.go scripts/run_unique_capacity.sh scripts/check_load_report.py scripts/load_lock.sh
   test ! -r /proc/loadavg || cat /proc/loadavg
 } > "$output/environment.txt"
 printf 'Report and log directory: %s\n' "$output"

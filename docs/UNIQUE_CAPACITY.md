@@ -202,9 +202,12 @@ RELAY_UNIQUE_RACE=1 ./scripts/run_unique_capacity.sh --short
 ```
 
 The runner forces `GOMAXPROCS=2`, `GOTOOLCHAIN=local`, `GOPROXY=off` and `go test -p=1`.
-It takes the same nonblocking `flock` as the older soak runner. No tests use
-`t.Parallel`. Ordinary CI can run these short logic/fault tests; the default-120s
-experiment is skipped unless explicitly enabled.
+It takes the same nonblocking local `flock` as the soak runner at
+`$HOME/.cache/bsc-p2p-relay/load.lock.d`. Both runners under the same home
+serialize even when `TMPDIR` points at different artifact directories.
+Leave the lock directory in place on a local filesystem; the lock is released
+when the run exits. No tests use `t.Parallel`. Ordinary CI can run these short
+logic/fault tests; the default-120s experiment is skipped unless explicitly enabled.
 
 The eight scenarios cover no-peer 503, count-full retention after successful
 writes, bytes filling before count, blocked writer plus 64-item queue, fresh 429

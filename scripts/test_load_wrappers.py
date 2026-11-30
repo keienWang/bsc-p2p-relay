@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from time import monotonic, sleep
 import unittest
 
 
@@ -46,6 +47,57 @@ class LoadWrapperArgumentTests(unittest.TestCase):
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("bash", "flock", "sha256sum", "tee")),
                      "load wrappers require Linux shell utilities")
 class LoadWrapperLogTests(unittest.TestCase):
+    def test_soak_and_unique_share_lock_across_artifact_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home, soak_tmp, unique_tmp, stubs = [root / p for p in ("home", "soak", "unique", "bin")]
+            for folder in (home, soak_tmp, unique_tmp, stubs):
+                folder.mkdir()
+            release = root / "release"
+            log = root / "workload"
+            go = stubs / "go"
+            go.write_text("""#!/bin/bash
+case "$1" in
+    version) echo 'fixture go version';;
+    test)
+        printf '%s\n' "$TMPDIR" >> "$TEST_LOG"
+        if [[ -n "${RELAY_SOAK_REPORT:-}" ]]; then
+            while [[ ! -e "$TEST_RELEASE" ]]; do sleep 0.01; done
+        fi
+        exit 37;;
+    *) exit 99;;
+esac
+""", encoding="utf-8")
+            go.chmod(0o700)
+            env = dict(os.environ, HOME=str(home), PATH=str(stubs) + os.pathsep + os.environ["PATH"],
+                       TEST_LOG=str(log), TEST_RELEASE=str(release))
+            env.pop("RELAY_SOAK_REPORT", None)
+            env.pop("RELAY_UNIQUE_REPORT", None)
+            with subprocess.Popen(["bash", str(SCRIPTS / "run_relay_soak.sh")],
+                                  env=dict(env, TMPDIR=str(soak_tmp)),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+                try:
+                    deadline = monotonic() + 5
+                    while (not log.exists() or not log.stat().st_size) and first.poll() is None and monotonic() < deadline:
+                        sleep(0.01)
+                    self.assertTrue(log.exists() and log.stat().st_size, "first workload did not start")
+                    second = subprocess.run(["bash", str(SCRIPTS / "run_unique_capacity.sh"), "--short"],
+                                            env=dict(env, TMPDIR=str(unique_tmp)), capture_output=True,
+                                            text=True, timeout=5, check=False)
+                    self.assertEqual(second.returncode, 2, (second.stdout, second.stderr))
+                    self.assertIn("not starting competing load", second.stderr)
+                    self.assertEqual(list(unique_tmp.iterdir()), [])
+                    self.assertEqual(log.read_text().splitlines(), [str(soak_tmp)])
+                finally:
+                    release.touch()
+                    out, err = first.communicate(timeout=5)
+                self.assertEqual(first.returncode, 37, (out, err))
+            after_release = subprocess.run(["bash", str(SCRIPTS / "run_unique_capacity.sh"), "--short"],
+                                           env=dict(env, TMPDIR=str(unique_tmp)), capture_output=True,
+                                           text=True, timeout=5, check=False)
+            self.assertEqual(after_release.returncode, 37, (after_release.stdout, after_release.stderr))
+            self.assertEqual(log.read_text().splitlines(), [str(soak_tmp), str(unique_tmp)])
+
     def test_failed_log_capture_cannot_report_success(self):
         for wrapper in ("run_relay_soak.sh", "run_unique_capacity.sh"):
             for test_status, tee_status in ((0, 0), (17, 0), (0, 23), (17, 23)):
@@ -227,7 +279,7 @@ exec "$TEST_REAL_TEE" "$@"
                 path.write_text(body, encoding="utf-8")
                 path.chmod(0o700)
             env = dict(os.environ, PATH=str(stubs) + os.pathsep + os.environ["PATH"],
-                       TMPDIR=directory, TEST_GO_STATUS=str(test_status),
+                       HOME=directory, TMPDIR=directory, TEST_GO_STATUS=str(test_status),
                        TEST_TEE_STATUS=str(tee_status), TEST_REAL_TEE=shutil.which("tee"),
                        TEST_REPORT_KIND=report_kind)
             result = subprocess.run(["bash", str(SCRIPTS / wrapper), *options], env=env, capture_output=True,
