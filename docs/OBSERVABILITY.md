@@ -384,6 +384,13 @@ For example, a delta of 3 against a maximum of 2 produces
 Exit codes, stdout, and saved reports do not change. Passing guards stay quiet;
 without a counter guard, `--explain-guard` is a usage error.
 
+For automation that treats a new report file as evidence of a passing guard,
+combine `--guard-pass-only` with `--output FILE` and at least one counter guard.
+A guard miss still exits `3` and can explain the miss on stderr, but does not
+create or modify the destination. Passing comparisons still refuse to overwrite
+a file. Without `--guard-pass-only`, failed guards can still save reports for
+diagnosis.
+
 ### Readiness scope and polling cost
 
 `/readyz` reports whether any registered session negotiated transaction receive

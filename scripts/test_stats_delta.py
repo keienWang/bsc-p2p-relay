@@ -33,6 +33,42 @@ class StatsDeltaTests(unittest.TestCase):
                 code = stats_delta.main([str(path) for path in paths])
             return code, out.getvalue(), err.getvalue()
 
+    def test_guard_pass_only_never_creates_a_failed_report(self):
+        command = [sys.executable, "-O", str(pathlib.Path(stats_delta.__file__).resolve())]
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            before, after = sample(), sample()
+            counter = "http.concurrency_rejected_total"
+            after["http"]["concurrency_rejected_total"] = 1
+            for name, value in (("before.json", before), ("after.json", after)):
+                (root / name).write_text(json.dumps(value), encoding="utf-8")
+
+            def run(*args):
+                return subprocess.run(command + ["before.json", "after.json", *args], cwd=root,
+                                      capture_output=True, text=True, timeout=5, check=False)
+
+            gate = "--guard-pass-only"
+            for guard in (("--require-unchanged",), ("--min-counter-increase", f"{counter}=2")):
+                with self.subTest(guard=guard):
+                    refused = run(*guard, gate, "--output", "refused.json", "--explain-guard")
+                    self.assertEqual((refused.returncode, refused.stdout), (3, ""))
+                    self.assertIn(counter, refused.stderr)
+                    self.assertFalse((root / "refused.json").exists())
+            allowed = ("--max-counter-increase", f"{counter}=1")
+            saved = run(*allowed, gate, "--output", "passed.json")
+            self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+            self.assertEqual((root / "passed.json").read_text(encoding="utf-8"), run().stdout)
+            refused = run("--require-unchanged", gate, "--output", "passed.json")
+            self.assertEqual((refused.returncode, refused.stdout), (3, ""))
+            self.assertEqual((root / "passed.json").read_text(encoding="utf-8"), run().stdout)
+            self.assertEqual(run(*allowed, gate, "--output", "passed.json").returncode, 1)
+            for args in ((gate, "--output", "invalid.json"), (gate, *allowed)):
+                invalid = run(*args)
+                self.assertEqual((invalid.returncode, invalid.stdout), (2, ""))
+                self.assertIn("requires --output and a counter guard", invalid.stderr)
+            self.assertEqual({path.name for path in root.iterdir()},
+                             {"before.json", "after.json", "passed.json"})
+
     def test_exact_large_integer_deltas_and_separate_groups(self):
         before = sample()
         after = copy.deepcopy(before)

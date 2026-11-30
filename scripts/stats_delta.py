@@ -122,6 +122,8 @@ def main(argv=None):
                         help="exit 3 if a selected counter delta is below its minimum; repeatable")
     parser.add_argument("--explain-guard", action="store_true",
                         help="on exit 3, log each failed counter limit to stderr without changing the report")
+    parser.add_argument("--guard-pass-only", action="store_true",
+                        help="create the report only when all counter guards pass; requires --output")
     args = parser.parse_args(argv)
     if (args.min_observation_gap_ms is not None and args.max_observation_gap_ms is not None
             and args.min_observation_gap_ms > args.max_observation_gap_ms):
@@ -135,6 +137,8 @@ def main(argv=None):
         maximums = collect_limits(parser, args.max_counter_increase, "--max-counter-increase")
     if args.explain_guard and not (minimums or maximums):
         parser.error("--explain-guard requires a counter guard")
+    if args.guard_pass_only and (args.output is None or not (minimums or maximums)):
+        parser.error("--guard-pass-only requires --output and a counter guard")
     for selector, minimum in minimums.items():
         if selector in maximums and minimum > maximums[selector]:
             parser.error(f"minimum counter increase exceeds maximum: {selector}")
@@ -147,7 +151,12 @@ def main(argv=None):
         result = compare_snapshots(before, after, require_forward_time=args.require_forward_time,
                                    min_gap_ms=args.min_observation_gap_ms, max_gap_ms=args.max_observation_gap_ms,
                                    include_gap=args.include_observation_gap)
-        if args.output is not None:
+        exceeded = [(name, delta, limit) for name, delta, limit in counter_limits(result, maximums)
+                    if delta > limit]
+        missed = [(name, delta, limit) for name, delta, limit in counter_limits(result, minimums)
+                  if delta < limit]
+        publish = args.output is not None and (not args.guard_pass_only or not (exceeded or missed))
+        if publish:
             stage = "output report"
             save_new_snapshot(args.output, result)
     except (OSError, ValueError, RecursionError) as error:
@@ -155,12 +164,8 @@ def main(argv=None):
         return 1
     if args.output is None:
         print(json.dumps(result, sort_keys=True, indent=2))
-    else:
+    elif publish:
         print("Saved validated statistics comparison.")
-    exceeded = [(name, delta, limit) for name, delta, limit in counter_limits(result, maximums)
-                if delta > limit]
-    missed = [(name, delta, limit) for name, delta, limit in counter_limits(result, minimums)
-              if delta < limit]
     if args.explain_guard:
         for selector, delta, limit in exceeded:
             print(f"counter guard exceeded: {selector} delta={delta}, limit={limit}", file=sys.stderr)
