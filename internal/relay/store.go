@@ -223,7 +223,8 @@ func validateWithSigner(raw []byte, signer types.Signer) (*types.Transaction, co
 	if err := tx.UnmarshalBinary(raw); err != nil {
 		return nil, zero, fmt.Errorf("decode signed transaction: %w", err)
 	}
-	switch tx.Type() {
+	kind := tx.Type()
+	switch kind {
 	case types.LegacyTxType, types.AccessListTxType, types.DynamicFeeTxType:
 	default:
 		return nil, zero, errors.New("only legacy, access-list and dynamic-fee transactions are supported in this milestone")
@@ -234,14 +235,20 @@ func validateWithSigner(raw []byte, signer types.Signer) (*types.Transaction, co
 	if tx.Gas() < 21000 {
 		return nil, zero, errors.New("gas limit is below 21000")
 	}
-	// The transaction getters return defensive copies. Read each cap once
-	// for both the width and ordering checks.
-	fee, tip := tx.GasFeeCap(), tx.GasTipCap()
-	if tx.Value().BitLen() > 256 || fee.BitLen() > 256 || tip.BitLen() > 256 {
+	fee := tx.GasFeeCap()
+	if tx.Value().BitLen() > 256 || fee.BitLen() > 256 {
 		return nil, zero, errors.New("transaction value or fee exceeds uint256")
 	}
-	if tip.Cmp(fee) > 0 {
-		return nil, zero, errors.New("max priority fee exceeds max fee")
+	// Legacy and access-list transactions have one gas price for both
+	// caps. Only the dynamic-fee format needs a second defensive copy.
+	if kind == types.DynamicFeeTxType {
+		tip := tx.GasTipCap()
+		if tip.BitLen() > 256 {
+			return nil, zero, errors.New("transaction value or fee exceeds uint256")
+		}
+		if tip.Cmp(fee) > 0 {
+			return nil, zero, errors.New("max priority fee exceeds max fee")
+		}
 	}
 	canonical, err := tx.MarshalBinary()
 	if err != nil || !bytes.Equal(canonical, raw) {

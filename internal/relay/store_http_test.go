@@ -70,6 +70,52 @@ func TestValidateSignedTransactions(t *testing.T) {
 		}
 	}
 }
+func TestValidateFixedGasPriceBounds(t *testing.T) {
+	key, err := crypto.ToECDSA(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chainID := big.NewInt(56)
+	signer := types.LatestSignerForChainID(chainID)
+	to := common.Address{19: 1}
+	overflow := new(big.Int).Lsh(big.NewInt(1), 256)
+	maximum := new(big.Int).Sub(overflow, big.NewInt(1))
+	zero := big.NewInt(0)
+	for _, tc := range []struct {
+		name         string
+		value, price *big.Int
+		wantWide     bool
+	}{
+		{"zero", zero, zero, false},
+		{"uint256_max", maximum, maximum, false},
+		{"price_overflow", zero, overflow, true},
+		{"value_overflow", overflow, zero, true},
+	} {
+		for _, fixture := range []struct {
+			name  string
+			inner types.TxData
+		}{
+			{"legacy", &types.LegacyTx{To: &to, Gas: 21000, Value: tc.value, GasPrice: tc.price}},
+			{"access_list", &types.AccessListTx{ChainID: chainID, To: &to, Gas: 21000, Value: tc.value, GasPrice: tc.price}},
+		} {
+			t.Run(fixture.name+"/"+tc.name, func(t *testing.T) {
+				signed, err := types.SignNewTx(key, signer, fixture.inner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, sender, err := validateWithSigner(rawFixture(t, signed), signer)
+				if tc.wantWide {
+					if err == nil || err.Error() != "transaction value or fee exceeds uint256" || got != nil || sender != (common.Address{}) {
+						t.Fatalf("validate = (%v, %v, %v), want uint256 rejection", got, sender, err)
+					}
+				} else if err != nil || got == nil || got.Hash() != signed.Hash() || sender != crypto.PubkeyToAddress(key.PublicKey) {
+					t.Fatalf("validate = (%v, %v, %v), want the original transaction and sender", got, sender, err)
+				}
+			})
+		}
+	}
+}
+
 func TestValidateDynamicFeeBoundsAndOrdering(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	if err != nil {
@@ -294,21 +340,24 @@ func TestExpiredCacheDoesNotSuppressRequeue(t *testing.T) {
 // Exercise the public validation-and-sender-recovery path without queueing
 // anything or connecting to peers.
 func BenchmarkSubmitValidationNoPeers(b *testing.B) {
+	chainID, fee, tip := big.NewInt(56), big.NewInt(2), big.NewInt(1)
+	to := common.Address{19: 1}
 	for _, tc := range []struct {
 		name  string
-		typed bool
+		inner types.TxData
 	}{
-		{"legacy", false}, {"dynamic_fee", true},
+		{"legacy", &types.LegacyTx{Nonce: 1, GasPrice: tip, Gas: 21000, To: &to}},
+		{"access_list", &types.AccessListTx{ChainID: chainID, Nonce: 1, GasPrice: tip, Gas: 21000, To: &to}},
+		{"dynamic_fee", &types.DynamicFeeTx{ChainID: chainID, Nonce: 1, GasTipCap: tip, GasFeeCap: fee, Gas: 21000, To: &to}},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			n := bareNode(b)
-			// Re-sign once with a fixed synthetic key outside the timed loop,
-			// so baseline and candidate have identical RLP/signature lengths.
+			// Keep baseline and candidate input bytes identical.
 			key, err := crypto.ToECDSA(bytes.Repeat([]byte{1}, 32))
 			if err != nil {
 				b.Fatal(err)
 			}
-			tx, err := types.SignTx(fixtureTx(b, 56, 1, tc.typed), n.chain.submitSigner, key)
+			tx, err := types.SignNewTx(key, n.chain.submitSigner, tc.inner)
 			if err != nil {
 				b.Fatal(err)
 			}
