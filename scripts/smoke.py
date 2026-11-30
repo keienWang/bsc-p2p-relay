@@ -174,6 +174,9 @@ def check_configuration_cli(binary, work):
         occupied.listen()
         address = f"127.0.0.1:{occupied.getsockname()[1]}"
         command = [binary, "--check-config", "--no-discovery", "--api", address, "--p2p", address]
+        # Public key of a fixed synthetic fixture; never dialed by --check-config.
+        peer_identity = ("enode://79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+                         "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8")
         cases = (
             ((), 0, "configuration check passed; listeners and peer connectivity were not checked"),
             (("--api", "[::1]:0"), 0, "configuration check passed; listeners and peer connectivity were not checked"),
@@ -196,6 +199,10 @@ def check_configuration_cli(binary, work):
              "configuration check passed; listeners and peer connectivity were not checked"),
             (("--cache-count", "0"), 1, "invalid peer or cache limits"),
             (("--peer", "invalid"), 1, "invalid peer:"),
+            (("--network", "testnet", "--peer", peer_identity), 1,
+             "static peer requires a TCP address and nonzero port"),
+            (("--network", "testnet", "--peer", peer_identity + "@relay-fixture.invalid:30311"), 0,
+             "configuration check passed; listeners and peer connectivity were not checked"),
             (("--network", "testnet"), 1, "testnet requires at least one explicit --peer"),
             (("unexpected-positional",), 1, "unexpected positional arguments"),
         )

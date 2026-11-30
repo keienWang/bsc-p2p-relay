@@ -62,3 +62,51 @@ func TestValidateConfigAndNewShareChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestNoDiscoveryRequiresStaticPeerDialAddress(t *testing.T) {
+	key, err := crypto.HexToECDSA(strings.Repeat("0", 63) + "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := enode.NewV4(&key.PublicKey, nil, 0, 0).URLv4()
+	const want = "static peer requires a TCP address and nonzero port when discovery is disabled"
+	for _, tc := range []struct {
+		name, suffix string
+		valid        bool
+	}{
+		{"identity only", "", false},
+		{"missing host", "@:30311", false},
+		{"TCP zero but UDP present", "@127.0.0.1:0?discport=30311", false},
+		{"IPv4 unspecified", "@0.0.0.0:30311", false},
+		{"IPv6 unspecified", "@[::]:30311", false},
+		{"IPv4 loopback", "@127.0.0.1:30311?discport=0", true},
+		{"IPv6 loopback", "@[::1]:30311", true},
+		{"DNS deferred", "@relay-fixture.invalid:30311", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Network, cfg.NoDiscovery, cfg.Peers = "testnet", true, []string{identity + tc.suffix}
+			checked := ValidateConfig(cfg)
+			n, newErr := New(cfg) // Verify preparation only; never bind or dial.
+			if tc.valid {
+				if checked != nil || newErr != nil || n == nil {
+					t.Fatalf("ValidateConfig = %v; New = %v", checked, newErr)
+				}
+				n.Close()
+				return
+			}
+			if n != nil {
+				n.Close()
+			}
+			if checked == nil || newErr == nil || checked.Error() != newErr.Error() ||
+				!strings.Contains(checked.Error(), want) {
+				t.Fatalf("ValidateConfig = %v; New = %v; want shared %q", checked, newErr, want)
+			}
+		})
+	}
+	cfg := DefaultConfig()
+	cfg.Peers = []string{identity}
+	if err := ValidateConfig(cfg); err != nil {
+		t.Fatalf("discovery-enabled identity resolution should remain allowed: %v", err)
+	}
+}

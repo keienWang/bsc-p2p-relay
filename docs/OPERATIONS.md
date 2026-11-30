@@ -84,7 +84,10 @@ The positional-error message deliberately does not print supplied arguments.
 
 Mainnet uses official BSC mainnet bootnodes only when discovery is enabled.
 Testnet requires at least one explicit `--peer`, even with discovery disabled;
-it never substitutes mainnet bootnodes. Increasing peer/cache limits is not a
+it never substitutes mainnet bootnodes. With `--no-discovery`, every static peer
+must have a destination IP or hostname and a nonzero TCP port; a public key
+alone, wildcard address, or UDP-only record is not enough. Configuration checking
+allows hostnames without resolving them. Increasing peer/cache limits is not a
 capacity fix until the resource and retention budget has been reviewed. There
 are no flags for an RPC URL, wallet key, datadir, persistent node key, queue size,
 metrics exporter, authentication or log level.

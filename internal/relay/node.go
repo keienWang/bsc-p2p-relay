@@ -136,6 +136,14 @@ func prepareConfig(cfg Config) (preparedConfig, error) {
 		if err != nil {
 			return preparedConfig{}, fmt.Errorf("invalid peer: %w", err)
 		}
+		if cfg.NoDiscovery {
+			// An identity-only record needs discovery to resolve it. Complete
+			// hostname entries are resolved by the static dialer, not here.
+			_, hasTCP := peer.TCPEndpoint()
+			if !hasTCP && (peer.Hostname() == "" || peer.TCP() == 0) {
+				return preparedConfig{}, errors.New("static peer requires a TCP address and nonzero port when discovery is disabled")
+			}
+		}
 		peers = append(peers, peer)
 	}
 	if !cfg.NoDiscovery && cfg.Network == "mainnet" {
