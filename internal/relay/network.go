@@ -3,6 +3,7 @@ package relay
 
 import (
 	"fmt"
+
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/params"
@@ -11,9 +12,10 @@ import (
 // chainView deliberately advertises genesis, not an unverified peer's head.
 // Genesis construction uses only transient memory, never a persistent chain DB.
 type chainView struct {
-	config      *params.ChainConfig
-	genesis     *types.Block
-	chainIDText string // Immutable display value of the configured chain ID.
+	config       *params.ChainConfig
+	genesis      *types.Block
+	chainIDText  string       // Immutable display value of the configured chain ID.
+	submitSigner types.Signer // Immutable signature recovery policy for this view.
 }
 
 func (c *chainView) Config() *params.ChainConfig  { return c.config }
@@ -45,5 +47,8 @@ func network(name string) (*chainView, error) {
 // Network configuration is fixed for the lifetime of a chainView. Construct a
 // new view when selecting another chain, rather than mutating its config.
 func newChainView(config *params.ChainConfig, genesis *types.Block) *chainView {
-	return &chainView{config: config, genesis: genesis, chainIDText: config.ChainID.String()}
+	return &chainView{
+		config: config, genesis: genesis, chainIDText: config.ChainID.String(),
+		submitSigner: types.LatestSignerForChainID(config.ChainID),
+	}
 }

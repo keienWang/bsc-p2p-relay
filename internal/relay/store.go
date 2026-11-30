@@ -6,7 +6,6 @@ import (
 	"container/heap"
 	"errors"
 	"fmt"
-	"math/big"
 	"sync"
 	"time"
 
@@ -213,9 +212,9 @@ func (s *store) stats() (int, int) {
 	return len(s.entries), s.bytes
 }
 
-// validate performs stateless checks only. It cannot establish affordability,
+// validateWithSigner performs stateless checks only. It cannot establish affordability,
 // next nonce, fork activation, intrinsic gas, mempool acceptance or execution.
-func validate(raw []byte, chainID *big.Int) (*types.Transaction, common.Address, error) {
+func validateWithSigner(raw []byte, signer types.Signer) (*types.Transaction, common.Address, error) {
 	var zero common.Address
 	if len(raw) == 0 || len(raw) > MaxRawTransaction {
 		return nil, zero, errors.New("raw transaction size must be 1..131072 bytes")
@@ -229,7 +228,7 @@ func validate(raw []byte, chainID *big.Int) (*types.Transaction, common.Address,
 	default:
 		return nil, zero, errors.New("only legacy, access-list and dynamic-fee transactions are supported in this milestone")
 	}
-	if !tx.Protected() || tx.ChainId().Cmp(chainID) != 0 {
+	if !tx.Protected() || tx.ChainId().Cmp(signer.ChainID()) != 0 {
 		return nil, zero, errors.New("transaction must be replay-protected and match the configured chain ID")
 	}
 	if tx.Gas() < 21000 {
@@ -248,7 +247,7 @@ func validate(raw []byte, chainID *big.Int) (*types.Transaction, common.Address,
 	if err != nil || !bytes.Equal(canonical, raw) {
 		return nil, zero, errors.New("non-canonical transaction encoding")
 	}
-	sender, err := types.Sender(types.LatestSignerForChainID(chainID), &tx)
+	sender, err := types.Sender(signer, &tx)
 	if err != nil {
 		return nil, zero, fmt.Errorf("invalid signature: %w", err)
 	}

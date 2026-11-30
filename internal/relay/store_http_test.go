@@ -19,7 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/p2p/enode"
 )
 
-func fixtureTx(t *testing.T, chain int64, nonce uint64, typed bool) *types.Transaction {
+func fixtureTx(t testing.TB, chain int64, nonce uint64, typed bool) *types.Transaction {
 	t.Helper()
 	key, err := crypto.GenerateKey()
 	if err != nil {
@@ -38,7 +38,7 @@ func fixtureTx(t *testing.T, chain int64, nonce uint64, typed bool) *types.Trans
 	}
 	return signed
 }
-func rawFixture(t *testing.T, tx *types.Transaction) []byte {
+func rawFixture(t testing.TB, tx *types.Transaction) []byte {
 	t.Helper()
 	raw, err := tx.MarshalBinary()
 	if err != nil {
@@ -46,7 +46,7 @@ func rawFixture(t *testing.T, tx *types.Transaction) []byte {
 	}
 	return raw
 }
-func bareNode(t *testing.T) *Node {
+func bareNode(t testing.TB) *Node {
 	t.Helper()
 	chain, err := network("mainnet")
 	if err != nil {
@@ -289,4 +289,79 @@ func TestExpiredCacheDoesNotSuppressRequeue(t *testing.T) {
 	if err != nil || got.Duplicate || got.QueuedPeers != 1 || len(p.queue) != 2 {
 		t.Fatalf("expired requeue: %+v %v", got, err)
 	}
+}
+
+// Exercise the public validation-and-sender-recovery path without queueing
+// anything or connecting to peers.
+func BenchmarkSubmitValidationNoPeers(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		typed bool
+	}{
+		{"legacy", false}, {"dynamic_fee", true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			n := bareNode(b)
+			// Re-sign once with a fixed synthetic key outside the timed loop,
+			// so baseline and candidate have identical RLP/signature lengths.
+			key, err := crypto.ToECDSA(bytes.Repeat([]byte{1}, 32))
+			if err != nil {
+				b.Fatal(err)
+			}
+			tx, err := types.SignTx(fixtureTx(b, 56, 1, tc.typed), n.chain.submitSigner, key)
+			if err != nil {
+				b.Fatal(err)
+			}
+			raw := rawFixture(b, tx)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := n.Submit(raw); err != ErrNoPeers {
+					b.Fatalf("validated no-peer rejection: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestSubmitValidationUsesSelectedChain(t *testing.T) {
+	mainnet, testnet := bareNode(t), bareNode(t)
+	chain, err := network("testnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testnet.chain = chain
+	for _, tc := range []struct {
+		name         string
+		chainID      int64
+		valid, wrong *Node
+	}{{"mainnet", 56, mainnet, testnet}, {"testnet", 97, testnet, mainnet}} {
+		for _, fixture := range []struct {
+			name  string
+			typed bool
+		}{
+			{"legacy", false}, {"dynamic_fee", true},
+		} {
+			t.Run(tc.name+"/"+fixture.name, func(t *testing.T) {
+				t.Parallel()
+				tx := fixtureTx(t, tc.chainID, 1, fixture.typed)
+				raw := rawFixture(t, tx)
+				sender, err := types.Sender(types.LatestSignerForChainID(big.NewInt(tc.chainID)), tx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := tc.valid.Submit(raw)
+				if !errors.Is(err, ErrNoPeers) || got.Sender != sender || got.Hash != tx.Hash() {
+					t.Fatalf("expected validated no-peer result with sender, got %+v, %v", got, err)
+				}
+				if _, err := tc.wrong.Submit(raw); err == nil || !strings.Contains(err.Error(), "configured chain ID") {
+					t.Fatalf("cross-network transaction did not fail validation: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func validate(raw []byte, chainID *big.Int) (*types.Transaction, common.Address, error) {
+	return validateWithSigner(raw, types.LatestSignerForChainID(chainID))
 }

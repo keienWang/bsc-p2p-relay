@@ -296,7 +296,7 @@ func (n *Node) Submit(raw []byte) (Submission, error) {
 }
 
 func (n *Node) submit(raw []byte) (Submission, error, submitOutcome) {
-	tx, sender, err := validate(raw, n.chain.config.ChainID)
+	tx, sender, err := validateWithSigner(raw, n.chain.submitSigner)
 	if err != nil {
 		return Submission{}, err, submitRejectedValidation
 	}
