@@ -185,6 +185,16 @@ or publication. A fetch deadline or idle timeout leaves no snapshot. Without
 the option, the original idle timeout remains the only network timer. The
 collector is not a polling daemon.
 
+Use `--max-observation-age-ms 2000` to reject a stale sample before it
+becomes a new baseline, even without `--same-instance-as`. The value must
+be an ASCII decimal integer from 1 through 60000. The guard compares UTC
+`observed_at` with the collector's local wall clock immediately before
+publication. A future timestamp or an age over the limit exits 1 without
+creating a file; equality at either boundary succeeds. Leave it off if a
+shared wall clock cannot be assumed. Clock changes can invalidate this
+comparison. It is not a fetch deadline, monotonic duration, or proof of
+identity or readiness.
+
 The output directory must already exist and support same-directory hard links.
 The collector rejects an existing destination (including a dangling symlink)
 or a missing/non-directory parent before sending its GET. This early check

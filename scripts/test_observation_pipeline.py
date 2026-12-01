@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise installed-script boundaries, not imported main() shortcuts."""
 import copy
+import datetime
 import json
 import os
 import pathlib
@@ -75,6 +76,26 @@ class ObservationPipelineTests(unittest.TestCase):
         result = self.run_cli("capture_stats.py", self.address, filename)
         self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
         self.assertEqual(json.loads((self.work / filename).read_bytes()), value)
+
+    def test_capture_cli_rejects_stale_and_future_observations_before_publication(self):
+        current = datetime.datetime.now(datetime.timezone.utc)
+        stamp = lambda value: value.isoformat().replace("+00:00", "Z")
+        fresh = dict(sample(), created_at=stamp(current-datetime.timedelta(minutes=10)),
+                     observed_at=stamp(current))
+        for offset, diagnostic in ((-120, "older than 60000 ms"), (120, "in the future")):
+            with self.subTest(offset=offset):
+                snapshot = dict(fresh, observed_at=stamp(current+datetime.timedelta(seconds=offset)))
+                self.responses.put(json.dumps(snapshot).encode())
+                result = self.run_cli("capture_stats.py", self.address, "guarded.json",
+                                      "--max-observation-age-ms", "60000")
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(list(self.work.iterdir()), [])
+        self.responses.put(json.dumps(fresh).encode())
+        result = self.run_cli("capture_stats.py", self.address, "guarded.json",
+                              "--max-observation-age-ms", "60000")
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+        self.assertEqual(json.loads((self.work / "guarded.json").read_bytes()), fresh)
 
     def test_duplicate_policy_headers_never_publish_observations(self):
         for script, value, output_arg in (

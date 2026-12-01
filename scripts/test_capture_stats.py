@@ -310,6 +310,38 @@ class CaptureStatsTests(unittest.TestCase):
                     except OSError:
                         pass
 
+    def test_observation_age_guard_preserves_nanoseconds_and_is_opt_in(self):
+        stamp = "2026-11-20T12:34:56.123456789Z"
+        observed = 1795178096_123456789
+        snapshot = dict(sample(), observed_at=stamp, created_at="2026-11-20T12:30:00Z")
+        for now, expected_error in (
+            (observed, None),
+            (observed+250_000_000, None),
+            (observed+250_000_001, "older than 250 ms"),
+            (observed-1, "in the future"),
+        ):
+            with self.subTest(now=now), tempfile.TemporaryDirectory() as directory:
+                destination = pathlib.Path(directory) / "stats.json"
+                with mock.patch.object(capture_stats, "read_stats", return_value=snapshot) as fetch:
+                    with mock.patch.object(time, "time_ns", return_value=now) as clock:
+                        if expected_error:
+                            with self.assertRaisesRegex(ValueError, expected_error):
+                                capture_stats.capture("127.0.0.1:8787", destination, max_observation_age_ms=250)
+                            self.assertEqual(list(pathlib.Path(directory).iterdir()), [])
+                            capture_stats.capture("127.0.0.1:8787", destination)
+                        else:
+                            capture_stats.capture("127.0.0.1:8787", destination, max_observation_age_ms=250)
+                        clock.assert_called_once_with()
+                    self.assertEqual(fetch.call_count, 2 if expected_error else 1)
+                self.assertEqual(json.loads(destination.read_text()), snapshot)
+
+    def test_maximum_observation_age_accepts_only_bounded_ascii_ms(self):
+        self.assertEqual(capture_stats.parse_observation_age_ms("0001"), 1)
+        self.assertEqual(capture_stats.parse_observation_age_ms("60000"), 60000)
+        for invalid in ("", "0", "60001", "1.0", "1e2", "+1", " 1", "١", "9"*5000):
+            with self.subTest(invalid=invalid[:40]), self.assertRaises(argparse.ArgumentTypeError):
+                capture_stats.parse_observation_age_ms(invalid)
+
     def test_failure_has_no_success_stdout_or_file(self):
         with tempfile.TemporaryDirectory() as directory:
             target = pathlib.Path(directory) / "stats.json"

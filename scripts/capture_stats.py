@@ -3,6 +3,7 @@
 """Capture one validated loopback statistics snapshot into a new local file."""
 import argparse
 import contextlib
+import datetime
 import errno
 import http.client
 import ipaddress
@@ -13,6 +14,7 @@ import signal
 import stat
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -96,6 +98,27 @@ def observed_time_key(stamp):
     return seconds, fraction.ljust(9, "0")
 
 
+def parse_observation_age_ms(value):
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip("0")
+        if 1 <= len(digits) <= 5 and int(digits) <= 60_000:
+            return int(digits)
+    raise argparse.ArgumentTypeError("maximum observation age must be an ASCII integer from 1 to 60000 ms")
+
+
+def require_observation_age(stamp, maximum_ms):
+    # Both clocks are wall clocks. The timestamp was validated as UTC by
+    # read_stats; split fractions to avoid microsecond or float rounding.
+    seconds, fraction = observed_time_key(stamp)
+    elapsed = datetime.datetime.fromisoformat(seconds) - datetime.datetime(1970, 1, 1)
+    observed_ns = (elapsed.days * 86400 + elapsed.seconds) * 1_000_000_000 + int(fraction)
+    age_ns = time.time_ns() - observed_ns
+    if age_ns < 0:
+        raise ValueError(f"captured observed_at is in the future (age {age_ns} ns)")
+    if age_ns > maximum_ms * 1_000_000:
+        raise ValueError(f"captured observed_at is older than {maximum_ms} ms (age {age_ns} ns)")
+
+
 def check_capture_destination(target):
     """Reject unusable local paths before making a read-only HTTP request."""
     try:
@@ -169,7 +192,7 @@ def fetch_time_limit(seconds):
 
 
 def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
-            require_forward_time=False, require_nondecreasing_counters=False):
+            require_forward_time=False, require_nondecreasing_counters=False, max_observation_age_ms=None):
     if require_nondecreasing_counters and same_instance_as is None:
         raise ValueError("nondecreasing counters require a baseline snapshot")
     if require_forward_time and same_instance_as is None:
@@ -193,6 +216,8 @@ def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
             raise ValueError("captured observed_at must be strictly later than baseline observed_at")
         if require_nondecreasing_counters:
             counter_deltas(baseline, value)
+    if max_observation_age_ms is not None:
+        require_observation_age(value["observed_at"], max_observation_age_ms)
     save_new_snapshot(destination, value)
 
 
@@ -208,6 +233,8 @@ def main(argv=None):
                         help="reject any counter below its value in --same-instance-as")
     parser.add_argument("--fetch-deadline", type=parse_fetch_deadline, metavar="SECONDS",
                         help="optional POSIX wall-clock limit for the fetch, 0.001 to 60 seconds")
+    parser.add_argument("--max-observation-age-ms", type=parse_observation_age_ms, metavar="MILLISECONDS",
+                        help="reject observed_at in the future or older than 1 to 60000 ms against the local wall clock")
     args = parser.parse_args(argv)
     if args.require_forward_time and args.same_instance_as is None:
         parser.error("--require-forward-time requires --same-instance-as")
@@ -216,7 +243,8 @@ def main(argv=None):
     try:
         capture(args.api, args.output, same_instance_as=args.same_instance_as,
                 fetch_deadline=args.fetch_deadline, require_forward_time=args.require_forward_time,
-                require_nondecreasing_counters=args.require_nondecreasing_counters)
+                require_nondecreasing_counters=args.require_nondecreasing_counters,
+                max_observation_age_ms=args.max_observation_age_ms)
     except (OSError, ValueError, AssertionError, RecursionError, http.client.HTTPException) as error:
         print("statistics capture failed: " + str(error), file=sys.stderr)
         return 1
