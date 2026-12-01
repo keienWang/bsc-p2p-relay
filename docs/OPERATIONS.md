@@ -75,6 +75,7 @@ The positional-error message deliberately does not print supplied arguments.
 | `--no-discovery` | `false` | Disables discovery, not static peer dialing or the P2P listener. |
 | `--observe-only` | `false` | Keeps health, readiness and stats; disables HTTP transaction submission without changing P2P. |
 | `--check-config` | `false` | Check CLI and Node configuration offline; do not start listeners or connect to peers. Requires a numeric API port. |
+| `--config-json` | `false` | Print the validated offline configuration as one JSON object. Requires `--check-config`. |
 | `--max-peers` | `20` | Integer from 1 through 200. This is not a required-ready-peer count. |
 | `--cache-count` | `1024` | Integer at least 1. No additional application maximum is validated. |
 | `--cache-bytes` | `16777216` | Integer at least 131072. Counts serialized transaction bytes, not process RSS. |
@@ -108,7 +109,12 @@ IDs or a P2P key. An empty P2P listen address remains allowed. The check does
 not resolve host or service names, verify that a scoped IPv6 interface exists,
 bind either listener, or start discovery or dialing. It cannot establish port
 availability, peer reachability, readiness or delivery.
-Remove `--check-config` to start normally.
+Add `--config-json` to get one versioned JSON object instead of the text line.
+Automation can compare network, discovery and observation flags, static peer
+count, listen settings, and cache/shutdown limits before replacing a process.
+The summary omits peer URLs and marks both `listeners_checked` and
+`peer_connectivity_checked` false. Failures produce no JSON. Remove both
+`--check-config` and `--config-json` to start normally.
 
 ## Local start, inspection and stop
 

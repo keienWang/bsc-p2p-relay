@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,9 +41,10 @@ func run() error {
 	api := flag.String("api", "127.0.0.1:8787", "loopback HTTP listen address")
 	var httpDrainTimeout time.Duration
 	flag.DurationVar(&httpDrainTimeout, "http-drain-timeout", defaultHTTPDrainTimeout, "graceful HTTP drain timeout (1ms..30s)")
-	var observeOnly, checkConfig bool
+	var observeOnly, checkConfig, configJSON bool
 	flag.BoolVar(&observeOnly, "observe-only", false, "keep observation endpoints but disable HTTP transaction submission")
 	flag.BoolVar(&checkConfig, "check-config", false, "validate configuration without binding listeners or dialing peers")
+	flag.BoolVar(&configJSON, "config-json", false, "print validated configuration as JSON; requires --check-config")
 	flag.BoolVar(&cfg.NoDiscovery, "no-discovery", false, "disable discovery; use explicit static peers")
 	flag.IntVar(&cfg.MaxPeers, "max-peers", cfg.MaxPeers, "maximum P2P peers (1..200)")
 	flag.IntVar(&cfg.CacheCount, "cache-count", cfg.CacheCount, "maximum cached transactions")
@@ -52,6 +54,9 @@ func run() error {
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected positional arguments; use --help for supported flags")
+	}
+	if configJSON && !checkConfig {
+		return errors.New("--config-json requires --check-config")
 	}
 	if httpDrainTimeout < time.Millisecond || httpDrainTimeout > 30*time.Second {
 		return errors.New("HTTP drain timeout must be 1ms..30s")
@@ -71,12 +76,40 @@ func run() error {
 		if err := relay.ValidateConfig(cfg); err != nil {
 			return fmt.Errorf("configure relay: %w", err)
 		}
+		if configJSON {
+			return json.NewEncoder(os.Stdout).Encode(offlineConfigReport{
+				SchemaVersion: 1, Network: cfg.Network, ObserveOnly: observeOnly,
+				DiscoveryEnabled: !cfg.NoDiscovery, StaticPeerCount: len(cfg.Peers),
+				APIListen: *api, P2PListen: cfg.ListenAddr, MaxPeers: cfg.MaxPeers,
+				CacheCount: cfg.CacheCount, CacheBytes: cfg.CacheBytes, CacheTTL: cfg.CacheTTL.String(),
+				HTTPDrainTimeout: httpDrainTimeout.String(),
+			})
+		}
 		_, err := fmt.Fprintln(os.Stdout, "configuration check passed; listeners and peer connectivity were not checked")
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runRelay(ctx, stop, cfg, *api, observeOnly, httpDrainTimeout)
+}
+
+// This is a validated configuration summary, not a statement of runtime state.
+// Intentionally omit peer URLs and always report both live checks as false.
+type offlineConfigReport struct {
+	SchemaVersion           int    `json:"schema_version"`
+	Network                 string `json:"network"`
+	ObserveOnly             bool   `json:"observe_only"`
+	DiscoveryEnabled        bool   `json:"discovery_enabled"`
+	StaticPeerCount         int    `json:"static_peer_count"`
+	APIListen               string `json:"api_listen"`
+	P2PListen               string `json:"p2p_listen"`
+	MaxPeers                int    `json:"max_peers"`
+	CacheCount              int    `json:"cache_count"`
+	CacheBytes              int    `json:"cache_bytes"`
+	CacheTTL                string `json:"cache_ttl"`
+	HTTPDrainTimeout        string `json:"http_drain_timeout"`
+	ListenersChecked        bool   `json:"listeners_checked"`
+	PeerConnectivityChecked bool   `json:"peer_connectivity_checked"`
 }
 
 // Check P2P address structure, IPv6 literal syntax, and numeric port bounds.

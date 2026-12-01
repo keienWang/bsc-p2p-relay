@@ -219,6 +219,28 @@ def check_configuration_cli(binary, work):
                         f"configuration rejection did not report {expected!r}")
             require("experimental relay started" not in result.stdout + result.stderr,
                     "configuration check unexpectedly announced startup")
+        # JSON mode is still purely offline, even though both ports are held.
+        report = subprocess.run(command + ["--config-json", "--network", "testnet", "--observe-only",
+                                          "--peer", peer_identity + "@relay-fixture.invalid:30311",
+                                          "--max-peers", "4", "--cache-count", "8", "--cache-bytes", "262144",
+                                          "--cache-ttl", "15s", "--http-drain-timeout", "1s"],
+                                cwd=work, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=5, check=False)
+        require(report.returncode == 0 and not report.stderr and len(report.stdout.splitlines()) == 1,
+                f"offline JSON configuration failed: {report.stderr.strip()}")
+        expected = {"schema_version": 1, "network": "testnet", "observe_only": True,
+                    "discovery_enabled": False, "static_peer_count": 1, "api_listen": address,
+                    "p2p_listen": address, "max_peers": 4, "cache_count": 8, "cache_bytes": 262144,
+                    "cache_ttl": "15s", "http_drain_timeout": "1s", "listeners_checked": False,
+                    "peer_connectivity_checked": False}
+        require(json.loads(report.stdout, object_pairs_hook=unique_object) == expected,
+                "unexpected offline JSON configuration")
+        for prefix, expected_error in ((command + ["--peer", "invalid"], "invalid peer:"),
+                                      (command[:1] + command[2:], "--config-json requires --check-config")):
+            refused = subprocess.run(prefix + ["--config-json"], cwd=work, stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=5, check=False)
+            require(refused.returncode == 1 and not refused.stdout and expected_error in refused.stderr,
+                    "JSON configuration failure produced a report or missed its diagnostic")
         invalid_launch = subprocess.run(
             [binary, "--no-discovery", "--api", address, "--p2p", address, "--http-drain-timeout", "0s"],
             cwd=work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False,
