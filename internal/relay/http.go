@@ -33,6 +33,37 @@ func jsonResponse(w http.ResponseWriter, status int, v any) {
 func apiError(w http.ResponseWriter, status int, message string) {
 	jsonResponse(w, status, map[string]string{"error": message})
 }
+
+var (
+	errTransactionEnvelope = errors.New("invalid JSON request")
+	errTransactionTrailing = errors.New("exactly one JSON object is required")
+)
+
+// decodeTransactionRequest checks the envelope before any hex decode or Relay
+// admission. The generic struct decoder silently lets a repeated name replace
+// the previous value, including case-folded and escaped spellings.
+func decodeTransactionRequest(body io.Reader) (string, error) {
+	var raw string
+	dec := json.NewDecoder(body)
+	if first, err := dec.Token(); err != nil || first != json.Delim('{') {
+		return "", errTransactionEnvelope
+	}
+	if dec.More() {
+		token, err := dec.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || !strings.EqualFold(key, "raw_tx") || dec.Decode(&raw) != nil || dec.More() {
+			return "", errTransactionEnvelope
+		}
+	}
+	if last, err := dec.Token(); err != nil || last != json.Delim('}') {
+		return "", errTransactionEnvelope
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", errTransactionTrailing
+	}
+	return raw, nil
+}
+
 func (n *Node) Handler() http.Handler {
 	return n.httpHandler(false)
 }
@@ -104,25 +135,20 @@ func (n *Node) httpHandler(observeOnly bool) http.Handler {
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 2*MaxRawTransaction+1024)
 			defer r.Body.Close()
-			var request struct {
-				RawTx string `json:"raw_tx"`
-			}
-			dec := json.NewDecoder(r.Body)
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&request); err != nil {
-				apiError(w, 400, "invalid JSON request")
-				return
-			}
-			var extra any
-			if err := dec.Decode(&extra); err != io.EOF {
+			rawHex, err := decodeTransactionRequest(r.Body)
+			if err == errTransactionTrailing {
 				apiError(w, 400, "exactly one JSON object is required")
 				return
 			}
-			if !strings.HasPrefix(request.RawTx, "0x") {
+			if err != nil {
+				apiError(w, 400, "invalid JSON request")
+				return
+			}
+			if !strings.HasPrefix(rawHex, "0x") {
 				apiError(w, 400, "raw_tx must be 0x-prefixed hex")
 				return
 			}
-			raw, err := hex.DecodeString(request.RawTx[2:])
+			raw, err := hex.DecodeString(rawHex[2:])
 			if err != nil {
 				apiError(w, 400, "invalid transaction hex")
 				return

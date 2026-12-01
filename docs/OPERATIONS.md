@@ -223,9 +223,10 @@ parsed case-insensitively with Go `mime.ParseMediaType`; valid whitespace and
 parameters are accepted. Malformed parameters or conflicting duplicate parameter
 values receive 415. The body must be one JSON object containing a `raw_tx` string, such as
 `{"raw_tx":"0x..."}`. The ellipsis is illustrative, not a valid transaction.
-Send exactly one `raw_tx` key. Unknown fields and trailing JSON values are
-rejected. The server uses Go `encoding/json` with `DisallowUnknownFields`; it is
-not a separate strict duplicate-key/case-sensitive JSON validator.
+Send exactly one `raw_tx` key. Extra members, including repeated keys with
+different casing or escaped spellings, and trailing JSON values receive 400
+before any submission. A single case-insensitive spelling remains accepted
+for compatibility; new clients should use `raw_tx`.
 
 Raw bytes must be 1 through 131072 bytes, encoded as `0x`-prefixed hex. The body
 reader limit is 263168 bytes (`2 * 131072 + 1024`); exceeding it is a JSON/body
