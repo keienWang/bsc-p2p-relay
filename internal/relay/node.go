@@ -131,7 +131,8 @@ func prepareConfig(cfg Config) (preparedConfig, error) {
 		return preparedConfig{}, err
 	}
 	var peers, boots []*enode.Node
-	for _, url := range cfg.Peers {
+	peerPositions := make(map[enode.ID]int)
+	for position, url := range cfg.Peers {
 		peer, err := enode.Parse(enode.ValidSchemes, url)
 		if err != nil {
 			return preparedConfig{}, fmt.Errorf("invalid peer: %w", err)
@@ -144,6 +145,14 @@ func prepareConfig(cfg Config) (preparedConfig, error) {
 				return preparedConfig{}, errors.New("static peer requires a TCP address and nonzero port when discovery is disabled")
 			}
 		}
+		// The upstream static scheduler keeps only the first endpoint for
+		// each identity. Reject ambiguous entries rather than silently count
+		// an ignored endpoint as an additional configured peer.
+		id := peer.ID()
+		if first, exists := peerPositions[id]; exists {
+			return preparedConfig{}, fmt.Errorf("static peer #%d duplicates the identity of static peer #%d", position+1, first+1)
+		}
+		peerPositions[id] = position
 		peers = append(peers, peer)
 	}
 	if !cfg.NoDiscovery && cfg.Network == "mainnet" {

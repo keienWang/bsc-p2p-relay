@@ -80,7 +80,7 @@ The positional-error message deliberately does not print supplied arguments.
 | `--cache-count` | `1024` | Integer at least 1. No additional application maximum is validated. |
 | `--cache-bytes` | `16777216` | Integer at least 131072. Counts serialized transaction bytes, not process RSS. |
 | `--cache-ttl` | `2m0s` | Positive Go duration, for example `2m`. No additional application maximum is validated. |
-| `--peer` | none | Repeat for static enode URLs. Invalid URLs fail startup. |
+| `--peer` | none | Repeat for static enode URLs with distinct peer identities. |
 <!-- operations-flags:end -->
 
 Mainnet uses official BSC mainnet bootnodes only when discovery is enabled.
@@ -88,8 +88,11 @@ Testnet requires at least one explicit `--peer`, even with discovery disabled;
 it never substitutes mainnet bootnodes. With `--no-discovery`, every static peer
 must have a destination IP or hostname and a nonzero TCP port; a public key
 alone, wildcard address, or UDP-only record is not enough. Configuration checking
-allows hostnames without resolving them. Increasing peer/cache limits is not a
-capacity fix until the resource and retention budget has been reviewed. There
+allows hostnames without resolving them. Repeated `--peer` entries with the
+same node identity are rejected even if their endpoints differ: upstream
+dialing would silently keep only the first. The error lists the one-based
+positions of the duplicate flags without printing the URLs. Increasing
+peer/cache limits is not a capacity fix until the resource and retention budget has been reviewed. There
 are no flags for an RPC URL, wallet key, datadir, persistent node key, queue size,
 metrics exporter, authentication or log level.
 
@@ -103,7 +106,7 @@ Use this on a candidate launch command before stopping a running relay. A
 successful check exits zero and prints one line. It checks CLI arguments, the
 literal loopback API IP and numeric port (including `:0`), the shape of a
 nonempty P2P listen address (including IPv6 literal syntax and numeric port
-bounds), network, peer/cache limits, and static peer syntax. It does not
+bounds), network, peer/cache limits, static peer syntax and identity uniqueness. It does not
 allocate the runtime node, build its in-memory genesis, or generate instance
 IDs or a P2P key. An empty P2P listen address remains allowed. The check does
 not resolve host or service names, verify that a scoped IPv6 interface exists,
