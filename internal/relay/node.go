@@ -49,6 +49,11 @@ type outbound struct {
 	data    any
 	expires time.Time // Zero for protocol responses, fixed cache deadline for transactions.
 }
+
+// singleTransaction is still an RLP list. A pointer to the fixed array
+// shares one immutable allocation across queues without boxing a slice.
+type singleTransaction [1]*types.Transaction
+
 type pooledReply struct {
 	requestID uint64
 	hashes    []common.Hash
@@ -433,9 +438,7 @@ func (n *Node) submit(raw []byte) (Submission, error, submitOutcome) {
 			continue
 		}
 		if message.data == nil {
-			// Writers only encode this immutable list. Share its backing
-			// array and interface value rather than allocate them per peer.
-			message = outbound{code: eth.TransactionsMsg, data: types.Transactions{tx}, expires: expires}
+			message = outbound{code: eth.TransactionsMsg, data: &singleTransaction{tx}, expires: expires}
 		}
 		select {
 		case p.queue <- message:

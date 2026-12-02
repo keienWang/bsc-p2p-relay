@@ -2,6 +2,7 @@
 package relay
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -120,16 +121,56 @@ func TestAdmissionSharesImmutablePayloadAcrossPeerQueues(t *testing.T) {
 		t.Fatalf("submit = %+v, %v", result, err)
 	}
 	first := <-peers[0].queue
-	want := first.data.(types.Transactions)
+	want := first.data.(*singleTransaction)
 	if first.code != eth.TransactionsMsg || first.expires.IsZero() || len(want) != 1 || want[0].Hash() != tx.Hash() {
 		t.Fatalf("first queue item did not preserve transaction or expiry: %+v", first)
 	}
 	for _, p := range peers[1:] {
 		out := <-p.queue
-		list := out.data.(types.Transactions)
-		if out.code != first.code || out.expires != first.expires || len(list) != 1 || &list[0] != &want[0] {
+		list := out.data.(*singleTransaction)
+		if out.code != first.code || out.expires != first.expires || len(list) != 1 || list != want {
 			t.Fatal("one admission must share the same immutable payload and expiry across peer queues")
 		}
+	}
+}
+
+func TestSingleTransactionMatchesBroadcastWire(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		typed bool
+	}{
+		{"legacy", false},
+		{"typed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := bareNode(t)
+			p := &peerSession{receiveTx: true, queue: make(chan outbound, 1), done: make(chan struct{})}
+			n.setPeerLocked(enode.ID{1}, p)
+			tx := fixtureTx(t, 56, 1, tc.typed)
+			if res, err := n.Submit(rawFixture(t, tx)); err != nil || res.QueuedPeers != 1 {
+				t.Fatalf("submit = %+v, %v", res, err)
+			}
+			out := <-p.queue
+			if out.code != eth.TransactionsMsg {
+				t.Fatalf("message code = %d", out.code)
+			}
+			got, err := rlp.EncodeToBytes(n.outboundData(out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := rlp.EncodeToBytes(types.Transactions{tx})
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("broadcast wire changed: got %x, want %x, err %v", got, want, err)
+			}
+			var packet eth.TransactionsPacket
+			if err := rlp.DecodeBytes(got, &packet); err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := packet.RawList.Items()
+			if err != nil || len(decoded) != 1 || decoded[0].Hash() != tx.Hash() {
+				t.Fatalf("official ETH packet decode: len=%d, err=%v", len(decoded), err)
+			}
+		})
 	}
 }
 

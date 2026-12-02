@@ -82,7 +82,7 @@ func drainLoad(t *testing.T, p *peerSession, seen map[common.Hash]bool) {
 	for {
 		select {
 		case out := <-p.queue:
-			txs, ok := out.data.(types.Transactions)
+			txs, ok := out.data.(*singleTransaction)
 			if !ok {
 				t.Fatalf("unexpected queued data %T", out.data)
 			}
@@ -386,7 +386,7 @@ func TestLoadTargetExpiresBeforeSentSweep(t *testing.T) {
 		if !out.expires.Equal(cacheDeadline) || !time.Now().Before(out.expires) {
 			t.Fatal("retried payload has stale or extended cache deadline")
 		}
-		queued, ok := out.data.(types.Transactions)
+		queued, ok := out.data.(*singleTransaction)
 		if !ok || len(queued) != 1 || queued[0].Hash() != txs[0].Hash() {
 			t.Fatal("incorrect retry payload")
 		}
