@@ -84,6 +84,36 @@ def validate_failure_probe(report):
         raise ValueError("required report.json does not retain the failed per-hash ledger")
 
 
+
+def count(value):
+    return type(value) is int and value >= 0
+
+
+def validate_successful_unique_scenario(scenario, key):
+    """Corroborate a successful scenario with its saved attempt denominators."""
+    http = scenario.get("http")
+    ledger = scenario.get("per_hash_ledger")
+    error = f"required report.json lacks a complete HTTP attempt ledger: {key}"
+    if type(http) is not dict or type(ledger) is not dict or not ledger:
+        raise ValueError(error)
+    attempts = retries = admissions = 0
+    for hash_value, entry in ledger.items():
+        if not re.fullmatch(r"0x[0-9a-f]{64}", hash_value) or type(entry) is not dict:
+            raise ValueError(error)
+        row = tuple(entry.get(name) for name in ("attempts", "retry_attempts", "queue_admissions"))
+        if (not all(count(value) for value in row) or row[0] != 1 + row[1]
+                or entry.get("first_offer_valid_response") is not True
+                or entry.get("last_attempt_valid_response") is not True):
+            raise ValueError(error)
+        attempts += row[0]
+        retries += row[1]
+        admissions += row[2]
+    if not exact_counts(http, {"attempts": attempts, "responses": attempts,
+                               "offered_unique_hashes": len(ledger), "old_hash_retry_requests": retries,
+                               "queue_admissions": admissions, "client_errors": 0, "invalid_responses": 0}):
+        raise ValueError(f"required report.json HTTP totals do not match the attempt ledger: {key}")
+
+
 def validate_report(report, harness, unique_mode="short"):
     if (type(report) is not dict or report.get("harness_revision") != REVISIONS[harness]
             or report.get("synthetic_only") is not True):
@@ -113,6 +143,7 @@ def validate_report(report, harness, unique_mode="short"):
                 raise ValueError(f"required report.json lacks a unique-capacity scenario: {key}")
             if scenario.get("passed") is not True:
                 raise ValueError(f"required report.json does not record a successful unique-capacity scenario: {key}")
+            validate_successful_unique_scenario(scenario, key)
 
 
 def main():

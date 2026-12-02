@@ -281,8 +281,11 @@ wrapper uses Python 3 to require a regular, non-symlink `report.json` of at
 most 4 MiB, with valid UTF-8 JSON, the expected synthetic harness revision,
 and `passed: true` for the report and every scenario expected for the chosen
 mode. A report from a different mode or a partial scenario set does not pass.
-This does not recheck every metric. Early failures still
-finalize scenario evidence when possible.
+For successful scenarios, the wrapper also requires a nonempty per-hash attempt
+ledger and reconciles its unique-hash, attempt, retry, and queue-admission
+counts with the HTTP totals. A success flag without those measurements is not
+accepted. This does not recheck every metric. Early failures still finalize
+scenario evidence when possible.
 A process kill/global Go timeout can prevent report cleanup output. Keep the
 full log and the original nonzero status when available. The only finite-stream
 rate denominator is its actual measured interval, excluding fixture setup and

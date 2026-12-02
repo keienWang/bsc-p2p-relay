@@ -149,6 +149,9 @@ esac
         for mode, kind, diagnostic in (
             ("--short", "missing_scenario", "lacks a unique-capacity scenario"),
             ("--short", "failed_scenario", "does not record a successful unique-capacity scenario"),
+            ("--short", "missing_ledger", "lacks a complete HTTP attempt ledger"),
+            ("--short", "mismatched_ledger", "HTTP totals do not match the attempt ledger"),
+            ("--short", "invalid_ledger_entry", "lacks a complete HTTP attempt ledger"),
             ("--short", "valid_default", "lacks a unique-capacity scenario"),
             ("--default-ttl", "wrong_mode", "lacks a unique-capacity scenario"),
             ("--default-ttl", "valid_default", None),
@@ -218,28 +221,38 @@ case "$1" in
             metrics='"passed":true,"occupancy_900":{"requests":1,"passed":true},"occupancy_1024":{"requests":2,"passed":true},"expiry_and_queue_full":{"ttl_ms":250,"passed":true}'
             partial='"occupancy_900":{"requests":1,"passed":true}'
         fi
+        if [[ -n "${RELAY_UNIQUE_REPORT:-}" && "$TEST_REPORT_KIND" == valid ]]; then
+            TEST_REPORT_KIND=valid_unique
+        fi
         case "$TEST_REPORT_KIND" in
-            valid)
-                if [[ -n "${RELAY_UNIQUE_REPORT:-}" ]]; then
-                    for name in no_peers count_limit bytes_before_count queue_rollback_partial_coverage_retry short_ttl_expiry_and_retry concurrent_unique writer_failure_then_retry continuous_unique_short_ttl; do
-                        metrics+=',"TestUniqueCapacity/'"$name"'":{"passed":true}'
-                    done
-                fi
-                printf '{"harness_revision":"%s","synthetic_only":true,%s}\n' "$revision" "$metrics" > "$report";;
-            missing_scenario|failed_scenario|valid_default|wrong_mode|failure_passed|failure_verified|failure_wrong_status|failure_wrong_ledger)
+            valid) printf '{"harness_revision":"%s","synthetic_only":true,%s}\n' "$revision" "$metrics" > "$report";;
+            valid_unique|missing_scenario|failed_scenario|missing_ledger|mismatched_ledger|invalid_ledger_entry|valid_default|wrong_mode|failure_passed|failure_verified|failure_wrong_status|failure_wrong_ledger)
                 python3 - "$report" "$TEST_REPORT_KIND" <<'FIXTURE'
 import json
 import sys
 path, kind = sys.argv[1:]
 names = ["no_peers", "count_limit", "bytes_before_count", "queue_rollback_partial_coverage_retry",
          "short_ttl_expiry_and_retry", "concurrent_unique", "writer_failure_then_retry", "continuous_unique_short_ttl"]
-scenarios = {"TestUniqueCapacity/" + name: {"passed": True} for name in names}
+def successful():
+    return {"passed": True, "http": {"attempts": 2, "responses": 2, "offered_unique_hashes": 1,
+                                     "old_hash_retry_requests": 1, "queue_admissions": 1,
+                                     "client_errors": 0, "invalid_responses": 0},
+            "per_hash_ledger": {"0x" + "ab"*32: {"attempts": 2, "retry_attempts": 1, "queue_admissions": 1,
+                                               "first_offer_valid_response": True, "last_attempt_valid_response": True}}}
+
+scenarios = {"TestUniqueCapacity/" + name: successful() for name in names}
 if kind == "missing_scenario":
     del scenarios["TestUniqueCapacity/continuous_unique_short_ttl"]
 elif kind == "failed_scenario":
     scenarios["TestUniqueCapacity/no_peers"]["passed"] = 1
+elif kind == "missing_ledger":
+    del scenarios["TestUniqueCapacity/no_peers"]["per_hash_ledger"]
+elif kind == "mismatched_ledger":
+    scenarios["TestUniqueCapacity/no_peers"]["http"]["queue_admissions"] = 0
+elif kind == "invalid_ledger_entry":
+    scenarios["TestUniqueCapacity/no_peers"]["per_hash_ledger"]["0x" + "ab"*32]["retry_attempts"] = True
 elif kind == "valid_default":
-    scenarios = {"TestUniqueCapacityDefaultTTL/default_120s_ttl": {"passed": True}}
+    scenarios = {"TestUniqueCapacityDefaultTTL/default_120s_ttl": successful()}
 elif kind == "failure_passed":
     scenarios = {"TestUniqueCapacityFailureReport/injected_500": {"passed": True}}
 passed = True
