@@ -6,14 +6,12 @@ import (
 	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
-	"math/big"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
-	"github.com/ethereum/go-ethereum/core/forkid"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	eth "github.com/ethereum/go-ethereum/eth/protocols/eth"
@@ -418,9 +416,9 @@ func (n *Node) submit(raw []byte) (Submission, error, submitOutcome) {
 }
 
 func (n *Node) handshake(p *peerSession) error {
-	local := eth.StatusPacket68{ProtocolVersion: 68, NetworkID: n.chain.config.ChainID.Uint64(), TD: big.NewInt(1), Head: n.chain.genesis.Hash(), Genesis: n.chain.genesis.Hash(), ForkID: forkid.NewIDWithChain(n.chain)}
+	local := &n.chain.genesisStatus
 	var remote eth.StatusPacket68
-	if err := exchange(p, eth.StatusMsg, &local, &remote); err != nil {
+	if err := exchange(p, eth.StatusMsg, local, &remote); err != nil {
 		return err
 	}
 	if remote.ProtocolVersion != 68 || remote.NetworkID != local.NetworkID || remote.Genesis != local.Genesis {
@@ -429,7 +427,7 @@ func (n *Node) handshake(p *peerSession) error {
 	if remote.TD == nil || remote.TD.BitLen() > 100 {
 		return errors.New("invalid total difficulty")
 	}
-	if err := forkid.NewStaticFilter(n.chain.config, n.chain.genesis)(remote.ForkID); err != nil {
+	if err := n.chain.forkFilter(remote.ForkID); err != nil {
 		return err
 	}
 	extension, err := (&eth.UpgradeStatusExtension{DisablePeerTxBroadcast: true}).Encode()

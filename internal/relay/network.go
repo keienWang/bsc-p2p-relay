@@ -3,9 +3,12 @@ package relay
 
 import (
 	"fmt"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/forkid"
 	"github.com/ethereum/go-ethereum/core/types"
+	eth "github.com/ethereum/go-ethereum/eth/protocols/eth"
 	"github.com/ethereum/go-ethereum/params"
 )
 
@@ -16,6 +19,9 @@ type chainView struct {
 	genesis      *types.Block
 	chainIDText  string       // Immutable display value of the configured chain ID.
 	submitSigner types.Signer // Immutable signature recovery policy for this view.
+	// Shared by handshakes, read-only (including the status TD pointer).
+	genesisStatus eth.StatusPacket68
+	forkFilter    forkid.Filter
 }
 
 func (c *chainView) Config() *params.ChainConfig  { return c.config }
@@ -47,8 +53,17 @@ func network(name string) (*chainView, error) {
 // Network configuration is fixed for the lifetime of a chainView. Construct a
 // new view when selecting another chain, rather than mutating its config.
 func newChainView(config *params.ChainConfig, genesis *types.Block) *chainView {
-	return &chainView{
+	chain := &chainView{
 		config: config, genesis: genesis, chainIDText: config.ChainID.String(),
 		submitSigner: types.LatestSignerForChainID(config.ChainID),
 	}
+	// The relay never changes its advertised tip or fork schedule. Compute
+	// fork IDs and the read-only filter here, not on every connection.
+	hash := genesis.Hash()
+	chain.genesisStatus = eth.StatusPacket68{
+		ProtocolVersion: 68, NetworkID: config.ChainID.Uint64(), TD: big.NewInt(1),
+		Head: hash, Genesis: hash, ForkID: forkid.NewIDWithChain(chain),
+	}
+	chain.forkFilter = forkid.NewStaticFilter(config, genesis)
+	return chain
 }
