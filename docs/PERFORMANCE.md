@@ -162,3 +162,21 @@ go test -ldflags=-extldflags=-Wl,-z,noexecstack ./internal/relay \
 On Linux/amd64 with Go 1.26.11, five repeated samples went from 19 to 15
 allocations/op and 1,584 to 1,184 B/op. This is not a throughput or latency
 measurement for a running relay.
+
+## Historical hash request decoding
+
+The empty-body and receipt responders validate the incoming hash list with a
+reusable 32-byte scratch value instead of retaining the hashes. The 1,024-item
+limit, request ID and empty wire reply are unchanged. Pooled transaction
+requests still retain their hashes because the writer needs them.
+
+```sh
+go test -ldflags=-extldflags=-Wl,-z,noexecstack ./internal/relay \
+  -run='^TestHistoryHashRequests$' \
+  -bench='^BenchmarkHistoryHashRequest$' -benchmem -benchtime=120ms -count=5 -cpu=1
+```
+
+On Linux/amd64 with Go 1.26.11, the 128-hash request moved from 14,424 to 240
+B/op (26 to 7 allocations), and the 1,024-hash request from 113,488 to 240 B/op
+(36 to 7 allocations) across five runs. These results cover in-process decoding
+and queueing only, not transport, request encoding, or peer latency.

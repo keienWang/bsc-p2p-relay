@@ -24,6 +24,7 @@ import (
 const maxMessage = 10 * 1024 * 1024
 const maxRequestMessage = 2 * 1024 * 1024
 const maxPooledRequestHashes = 256
+const maxHistoryRequestHashes = 1024
 const maxHandshakeMessage = 64 * 1024
 
 var ErrNodeClosed = errors.New("node is closed; create a new node to restart")
@@ -65,6 +66,42 @@ type pooledResponse struct {
 type emptyHistoryResponse struct {
 	RequestID uint64
 	Items     [0]rlp.RawValue
+}
+
+// Read and validate each hash without retaining a slice. Block bodies and
+// receipts are not stored, so only the request ID is needed by the writer.
+type historyHashRequest struct {
+	requestID uint64
+}
+
+func (q *historyHashRequest) DecodeRLP(s *rlp.Stream) error {
+	if _, err := s.List(); err != nil {
+		return err
+	}
+	id, err := s.Uint64()
+	if err != nil {
+		return err
+	}
+	if _, err := s.List(); err != nil {
+		return err
+	}
+	var hash common.Hash
+	for count := 0; s.MoreDataInList(); count++ {
+		if count == maxHistoryRequestHashes {
+			return errors.New("too many requested hashes")
+		}
+		if err := s.ReadBytes(hash[:]); err != nil {
+			return err
+		}
+	}
+	if err := s.ListEnd(); err != nil {
+		return err
+	}
+	if err := s.ListEnd(); err != nil {
+		return err
+	}
+	q.requestID = id
+	return nil
 }
 
 type peerSession struct {
@@ -573,21 +610,15 @@ func (n *Node) handle(p *peerSession, msg p2p.Msg) error {
 		}
 		return enqueue(p, eth.BlockHeadersMsg, emptyHistoryResponse{RequestID: q.RequestId})
 	case eth.GetBlockBodiesMsg, eth.GetReceiptsMsg:
-		var q struct {
-			RequestID uint64
-			Hashes    []common.Hash
-		}
+		var q historyHashRequest
 		if err := msg.Decode(&q); err != nil {
 			return err
-		}
-		if len(q.Hashes) > 1024 {
-			return errors.New("too many requested hashes")
 		}
 		code := uint64(eth.BlockBodiesMsg)
 		if msg.Code == eth.GetReceiptsMsg {
 			code = eth.ReceiptsMsg
 		}
-		return enqueue(p, code, emptyHistoryResponse{RequestID: q.RequestID})
+		return enqueue(p, code, emptyHistoryResponse{RequestID: q.requestID})
 	case eth.GetPooledTransactionsMsg:
 		var q struct {
 			RequestID uint64
