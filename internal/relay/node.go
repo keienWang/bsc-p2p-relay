@@ -527,10 +527,14 @@ func exchange(p *peerSession, code uint64, local, remote any) error {
 	return nil
 }
 func (n *Node) runPeer(peer *p2p.Peer, rw p2p.MsgReadWriter) error {
-	p := &peerSession{peer: peer, rw: rw, queue: make(chan outbound, 64), done: make(chan struct{})}
+	p := &peerSession{peer: peer, rw: rw}
 	if err := n.handshake(p); err != nil {
 		return err
 	}
+	// A failed handshake cannot send or receive application traffic. Reserve
+	// the writer queue and lifetime signal only before publishing the session.
+	p.queue = make(chan outbound, 64)
+	p.done = make(chan struct{})
 	n.mu.Lock()
 	n.setPeerLocked(peer.ID(), p)
 	n.mu.Unlock()

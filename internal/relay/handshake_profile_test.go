@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/forkid"
 	eth "github.com/ethereum/go-ethereum/eth/protocols/eth"
 	"github.com/ethereum/go-ethereum/p2p"
+	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/rlp"
 )
 
@@ -137,6 +138,39 @@ func BenchmarkGenesisHandshake(b *testing.B) {
 		p := &peerSession{rw: &profileTransport{status: status, upgrade: upgrade}}
 		if err := n.handshake(p); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestIncompatiblePeerNeverRegisters(t *testing.T) {
+	chain, err := network("mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _ := profileFixture(t, chain, true)
+	n := &Node{chain: chain, peers: make(map[enode.ID]*peerSession)}
+	peer := p2p.NewPeer(enode.ID{1}, "incompatible-fork-fixture", nil)
+	if err := n.runPeer(peer, &profileTransport{status: status}); err != forkid.ErrLocalIncompatibleOrStale {
+		t.Fatalf("incompatible peer: got %v", err)
+	}
+	if len(n.peers) != 0 || n.readyPeers != 0 || n.writes.Load() != 0 {
+		t.Fatal("failed handshake registered or started the session writer")
+	}
+}
+
+func BenchmarkIncompatiblePeerSession(b *testing.B) {
+	chain, err := network("mainnet")
+	if err != nil {
+		b.Fatal(err)
+	}
+	status, _ := profileFixture(b, chain, true)
+	n := &Node{chain: chain, peers: make(map[enode.ID]*peerSession)}
+	peer := p2p.NewPeer(enode.ID{1}, "incompatible-fork-fixture", nil)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := n.runPeer(peer, &profileTransport{status: status}); err != forkid.ErrLocalIncompatibleOrStale {
+			b.Fatalf("incompatible peer: got %v", err)
 		}
 	}
 }
