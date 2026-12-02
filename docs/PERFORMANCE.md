@@ -126,3 +126,21 @@ in all five samples. The one-hit and all-miss cases retained their previous
 allocation counts and bytes. These are in-process results, excluding wire
 encoding, transport, queue scheduling and admission; they do not establish
 network throughput or concurrent peer latency.
+
+## Empty historical replies
+
+Headers, block bodies and receipts use a concrete RLP envelope containing the
+unchanged request ID and an empty list. The relay still cannot serve history.
+Wire regression tests compare the previous encoding byte for byte for all three
+response codes, including zero, the single-byte boundary and the maximum ID.
+
+```sh
+go test -ldflags=-extldflags=-Wl,-z,noexecstack ./internal/relay \
+  -run='^TestEmptyBlockResponsesPreserveRequestID$' \
+  -bench='^BenchmarkEmptyHistoryReply$' -benchmem -benchtime=200ms -count=5 -cpu=1
+```
+
+On Linux/amd64, the synthetic header request benchmark went from 10 to 7
+allocations/op and 352 to 280 B/op in all five samples with Go 1.26.11. It
+includes decoding, a local channel and RLP encoding to a discard writer. It
+does not measure peer latency, transport throughput or delivery.

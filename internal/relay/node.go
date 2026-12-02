@@ -59,6 +59,14 @@ type pooledResponse struct {
 	RequestID    uint64
 	Transactions types.Transactions
 }
+
+// The zero-length array is always an RLP list, never an empty string.
+// No historical headers, bodies or receipts can be attached to this reply.
+type emptyHistoryResponse struct {
+	RequestID uint64
+	Items     [0]rlp.RawValue
+}
+
 type peerSession struct {
 	sentNextSweep   time.Time // Protected by Node.submitMu.
 	sentExpiryFloor time.Time // <= every deadline while sent is nonempty; may be stale after a deletion.
@@ -563,7 +571,7 @@ func (n *Node) handle(p *peerSession, msg p2p.Msg) error {
 		if err := msg.Decode(&q); err != nil {
 			return err
 		}
-		return enqueue(p, eth.BlockHeadersMsg, []any{q.RequestId, []rlp.RawValue{}})
+		return enqueue(p, eth.BlockHeadersMsg, emptyHistoryResponse{RequestID: q.RequestId})
 	case eth.GetBlockBodiesMsg, eth.GetReceiptsMsg:
 		var q struct {
 			RequestID uint64
@@ -579,7 +587,7 @@ func (n *Node) handle(p *peerSession, msg p2p.Msg) error {
 		if msg.Code == eth.GetReceiptsMsg {
 			code = eth.ReceiptsMsg
 		}
-		return enqueue(p, code, []any{q.RequestID, []rlp.RawValue{}})
+		return enqueue(p, code, emptyHistoryResponse{RequestID: q.RequestID})
 	case eth.GetPooledTransactionsMsg:
 		var q struct {
 			RequestID uint64

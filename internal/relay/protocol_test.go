@@ -143,45 +143,53 @@ func TestTransactionWireEncodingOfficialBSC(t *testing.T) {
 
 func TestEmptyBlockResponsesPreserveRequestID(t *testing.T) {
 	n := protocolNode(t)
-	const id = uint64(0x123456789abcdef)
-	tests := []struct {
-		name       string
-		code, want uint64
-		packet     any
-	}{
-		{"headers", eth.GetBlockHeadersMsg, eth.BlockHeadersMsg, &eth.GetBlockHeadersPacket{RequestId: id, GetBlockHeadersRequest: &eth.GetBlockHeadersRequest{Origin: eth.HashOrNumber{Number: 1}, Amount: 10}}},
-		{"bodies", eth.GetBlockBodiesMsg, eth.BlockBodiesMsg, &eth.GetBlockBodiesPacket{RequestId: id, GetBlockBodiesRequest: eth.GetBlockBodiesRequest{common.Hash{1}}}},
-		{"receipts", eth.GetReceiptsMsg, eth.ReceiptsMsg, &eth.GetReceiptsPacket68{RequestId: id, GetReceiptsRequest: eth.GetReceiptsRequest{common.Hash{1}}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			payload, err := rlp.EncodeToBytes(tt.packet)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := &peerSession{queue: make(chan outbound, 1), done: make(chan struct{})}
-			if err := n.handle(p, p2p.Msg{Code: tt.code, Size: uint32(len(payload)), Payload: bytes.NewReader(payload)}); err != nil {
-				t.Fatal(err)
-			}
-			out := <-p.queue
-			if out.code != tt.want {
-				t.Fatalf("response code %d, want %d", out.code, tt.want)
-			}
-			encoded, err := rlp.EncodeToBytes(n.outboundData(out))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var response struct {
-				RequestID uint64
-				Items     []rlp.RawValue
-			}
-			if err := rlp.DecodeBytes(encoded, &response); err != nil {
-				t.Fatal(err)
-			}
-			if response.RequestID != id || len(response.Items) != 0 {
-				t.Fatalf("unexpected response %+v", response)
-			}
-		})
+	for _, id := range []uint64{0, 127, 128, 0x123456789abcdef, ^uint64(0)} {
+		tests := []struct {
+			name       string
+			code, want uint64
+			packet     any
+		}{
+			{"headers", eth.GetBlockHeadersMsg, eth.BlockHeadersMsg, &eth.GetBlockHeadersPacket{RequestId: id, GetBlockHeadersRequest: &eth.GetBlockHeadersRequest{Origin: eth.HashOrNumber{Number: 1}, Amount: 10}}},
+			{"bodies", eth.GetBlockBodiesMsg, eth.BlockBodiesMsg, &eth.GetBlockBodiesPacket{RequestId: id, GetBlockBodiesRequest: eth.GetBlockBodiesRequest{common.Hash{1}}}},
+			{"receipts", eth.GetReceiptsMsg, eth.ReceiptsMsg, &eth.GetReceiptsPacket68{RequestId: id, GetReceiptsRequest: eth.GetReceiptsRequest{common.Hash{1}}}},
+		}
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("%s/id_%x", tt.name, id), func(t *testing.T) {
+				payload, err := rlp.EncodeToBytes(tt.packet)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := &peerSession{queue: make(chan outbound, 1), done: make(chan struct{})}
+				if err := n.handle(p, p2p.Msg{Code: tt.code, Size: uint32(len(payload)), Payload: bytes.NewReader(payload)}); err != nil {
+					t.Fatal(err)
+				}
+				out := <-p.queue
+				if out.code != tt.want {
+					t.Fatalf("response code %d, want %d", out.code, tt.want)
+				}
+				encoded, err := rlp.EncodeToBytes(n.outboundData(out))
+				if err != nil {
+					t.Fatal(err)
+				}
+				previous, err := rlp.EncodeToBytes([]any{id, []rlp.RawValue{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(encoded, previous) {
+					t.Fatalf("changed wire response: got %x, want %x", encoded, previous)
+				}
+				var response struct {
+					RequestID uint64
+					Items     []rlp.RawValue
+				}
+				if err := rlp.DecodeBytes(encoded, &response); err != nil {
+					t.Fatal(err)
+				}
+				if response.RequestID != id || len(response.Items) != 0 {
+					t.Fatalf("unexpected response %+v", response)
+				}
+			})
+		}
 	}
 }
 
