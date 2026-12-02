@@ -98,6 +98,39 @@ def observed_time_key(stamp):
     return seconds, fraction.ljust(9, "0")
 
 
+def parse_uint64(digits, message):
+    if not digits.isascii() or not digits.isdecimal():
+        raise argparse.ArgumentTypeError(message)
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > 20 or (value := int(digits)) > (1 << 64) - 1:
+        raise argparse.ArgumentTypeError(message)
+    return value
+
+
+def parse_gap_ms(digits, limit):
+    message = f"{limit} observation gap must be a positive ASCII decimal uint64"
+    value = parse_uint64(digits, message)
+    if not value:
+        raise argparse.ArgumentTypeError(message)
+    return value
+
+
+def observed_gap_ns(before, after):
+    before_seconds, before_fraction = observed_time_key(before)
+    after_seconds, after_fraction = observed_time_key(after)
+    # Inputs are already validated as UTC. Subtract whole seconds as a
+    # timedelta and handle fractions separately to preserve all nine digits.
+    gap = datetime.datetime.fromisoformat(after_seconds) - datetime.datetime.fromisoformat(before_seconds)
+    return (gap.days * 86400 + gap.seconds) * 1_000_000_000 + int(after_fraction) - int(before_fraction)
+
+
+def require_maximum_gap(gap_ns, maximum_ms):
+    if gap_ns < 0:
+        raise ValueError(f"observation gap is negative (recorded {gap_ns} ns)")
+    if gap_ns > maximum_ms * 1_000_000:
+        raise ValueError(f"observation gap is above {maximum_ms} ms (recorded {gap_ns} ns)")
+
+
 def parse_observation_age_ms(value):
     if value.isascii() and value.isdecimal():
         digits = value.lstrip("0")
@@ -192,7 +225,10 @@ def fetch_time_limit(seconds):
 
 
 def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
-            require_forward_time=False, require_nondecreasing_counters=False, max_observation_age_ms=None):
+            require_forward_time=False, require_nondecreasing_counters=False, max_observation_age_ms=None,
+            max_observation_gap_ms=None):
+    if max_observation_gap_ms is not None and same_instance_as is None:
+        raise ValueError("maximum observation gap requires a baseline snapshot")
     if require_nondecreasing_counters and same_instance_as is None:
         raise ValueError("nondecreasing counters require a baseline snapshot")
     if require_forward_time and same_instance_as is None:
@@ -214,6 +250,9 @@ def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
         if (require_forward_time
                 and observed_time_key(value["observed_at"]) <= observed_time_key(baseline["observed_at"])):
             raise ValueError("captured observed_at must be strictly later than baseline observed_at")
+        if max_observation_gap_ms is not None:
+            gap = observed_gap_ns(baseline["observed_at"], value["observed_at"])
+            require_maximum_gap(gap, max_observation_gap_ms)
         if require_nondecreasing_counters:
             counter_deltas(baseline, value)
     if max_observation_age_ms is not None:
@@ -235,7 +274,12 @@ def main(argv=None):
                         help="optional POSIX wall-clock limit for the fetch, 0.001 to 60 seconds")
     parser.add_argument("--max-observation-age-ms", type=parse_observation_age_ms, metavar="MILLISECONDS",
                         help="reject observed_at in the future or older than 1 to 60000 ms against the local wall clock")
+    parser.add_argument("--max-observation-gap-ms", type=lambda value: parse_gap_ms(value, "maximum"),
+                        metavar="MILLISECONDS",
+                        help="require a nonnegative gap no larger than this many ms from --same-instance-as")
     args = parser.parse_args(argv)
+    if args.max_observation_gap_ms is not None and args.same_instance_as is None:
+        parser.error("--max-observation-gap-ms requires --same-instance-as")
     if args.require_forward_time and args.same_instance_as is None:
         parser.error("--require-forward-time requires --same-instance-as")
     if args.require_nondecreasing_counters and args.same_instance_as is None:
@@ -244,7 +288,8 @@ def main(argv=None):
         capture(args.api, args.output, same_instance_as=args.same_instance_as,
                 fetch_deadline=args.fetch_deadline, require_forward_time=args.require_forward_time,
                 require_nondecreasing_counters=args.require_nondecreasing_counters,
-                max_observation_age_ms=args.max_observation_age_ms)
+                max_observation_age_ms=args.max_observation_age_ms,
+                max_observation_gap_ms=args.max_observation_gap_ms)
     except (OSError, ValueError, AssertionError, RecursionError, http.client.HTTPException) as error:
         print("statistics capture failed: " + str(error), file=sys.stderr)
         return 1

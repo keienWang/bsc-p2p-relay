@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compare two saved v1 statistics bodies offline; never fetch or submit data."""
 import argparse
-import datetime
 import json
 import sys
 
-from capture_stats import (counter_deltas, observed_time_key, read_snapshot, require_same_instance,
-                           save_new_snapshot)
+from capture_stats import (counter_deltas, observed_gap_ns, observed_time_key, parse_gap_ms, parse_uint64,
+                           read_snapshot, require_maximum_gap, require_same_instance, save_new_snapshot)
 from smoke import STATS_HTTP_FIELDS, STATS_SUBMIT_FIELDS
 
 SELECTABLE_COUNTERS = tuple(sorted(
@@ -24,32 +23,6 @@ def parse_counter_budget(value):
     return selector, parse_uint64(digits, "counter limit must be an ASCII decimal uint64")
 
 
-def parse_uint64(digits, message):
-    if not digits.isascii() or not digits.isdecimal():
-        raise argparse.ArgumentTypeError(message)
-    digits = digits.lstrip("0") or "0"
-    if len(digits) > 20 or (value := int(digits)) > (1 << 64) - 1:
-        raise argparse.ArgumentTypeError(message)
-    return value
-
-
-def parse_gap_ms(digits, limit):
-    message = f"{limit} observation gap must be a positive ASCII decimal uint64"
-    value = parse_uint64(digits, message)
-    if not value:
-        raise argparse.ArgumentTypeError(message)
-    return value
-
-
-def observed_gap_ns(before, after):
-    before_seconds, before_fraction = observed_time_key(before)
-    after_seconds, after_fraction = observed_time_key(after)
-    # Inputs are already validated as UTC. Subtract whole seconds as a
-    # timedelta and handle fractions separately to preserve all nine digits.
-    gap = datetime.datetime.fromisoformat(after_seconds) - datetime.datetime.fromisoformat(before_seconds)
-    return (gap.days * 86400 + gap.seconds) * 1_000_000_000 + int(after_fraction) - int(before_fraction)
-
-
 def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=None, max_gap_ms=None,
                       include_gap=False):
     """Inputs must have passed decode_stats. Deltas are not rates or an identity."""
@@ -61,10 +34,7 @@ def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=N
         if min_gap_ms is not None and gap_ns < min_gap_ms * 1_000_000:
             raise ValueError(f"observation gap is below {min_gap_ms} ms (recorded {gap_ns} ns)")
         if max_gap_ms is not None:
-            if gap_ns < 0:
-                raise ValueError(f"observation gap is negative (recorded {gap_ns} ns)")
-            if gap_ns > max_gap_ms * 1_000_000:
-                raise ValueError(f"observation gap is above {max_gap_ms} ms (recorded {gap_ns} ns)")
+            require_maximum_gap(gap_ns, max_gap_ms)
     result = {
         "source_schema_version": 1,
         "instance_id": before["instance_id"],

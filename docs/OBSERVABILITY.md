@@ -230,7 +230,12 @@ To prevent publishing a sample that would fail comparison because a counter
 decreased, add `--require-nondecreasing-counters` with `--same-instance-as`.
 Equal counters are valid. The check can be used with `--require-forward-time`;
 either violation exits `1` without creating the output file. This does not
-require activity or change the recorded statistics.
+require activity or change the recorded statistics. To discard a capture taken
+outside a requested sampling window before creating a file, add
+`--max-observation-gap-ms 250` alongside `--same-instance-as`. The recorded
+gap must be nonnegative and at most 250 ms, inclusive, with nanosecond precision.
+Add `--require-forward-time` if equality is also unacceptable. This compares
+the two recorded timestamps, not the age relative to the caller's clock.
 
 ### Collector/comparator command-line regression
 
