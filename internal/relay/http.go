@@ -30,8 +30,13 @@ func jsonResponse(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+type apiErrorEnvelope struct {
+	Error string `json:"error"`
+}
+
 func apiError(w http.ResponseWriter, status int, message string) {
-	jsonResponse(w, status, map[string]string{"error": message})
+	jsonResponse(w, status, apiErrorEnvelope{Error: message})
 }
 
 var (

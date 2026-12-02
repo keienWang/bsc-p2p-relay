@@ -144,3 +144,21 @@ On Linux/amd64, the synthetic header request benchmark went from 10 to 7
 allocations/op and 352 to 280 B/op in all five samples with Go 1.26.11. It
 includes decoding, a local channel and RLP encoding to a discard writer. It
 does not measure peer latency, transport throughput or delivery.
+
+## Local HTTP application errors
+
+The JSON error envelope uses one string field rather than a map. Status codes,
+response bytes (including JSON escaping), and headers stay unchanged.
+The benchmark exercises the local application 404 handler with a new
+`httptest.ResponseRecorder` each iteration. It does not use sockets, transaction
+validation, or a peer.
+
+```sh
+go test -ldflags=-extldflags=-Wl,-z,noexecstack ./internal/relay \
+  -run='^TestAPIErrorEnvelopeBytes$' \
+  -bench='^BenchmarkHTTPApplicationRejection$' -benchmem -benchtime=180ms -count=5 -cpu=1
+```
+
+On Linux/amd64 with Go 1.26.11, five repeated samples went from 19 to 15
+allocations/op and 1,584 to 1,184 B/op. This is not a throughput or latency
+measurement for a running relay.
