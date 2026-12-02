@@ -186,6 +186,7 @@ class ProbeReadinessTest(unittest.TestCase):
         responses = queue.Queue()
         paths = []
         ready = health(ready_peers=1, connected_peers=1)
+        unready = health(ready_peers=0, connected_peers=1)
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -194,8 +195,9 @@ class ProbeReadinessTest(unittest.TestCase):
                 if kind == "closed":
                     self.close_connection = True
                     return
-                payload = json.dumps(ready if kind == "ready" else {"error": "not readiness"}).encode()
-                self.send_response(200)
+                payload = json.dumps({"ready": ready, "unready": unready}.get(
+                    kind, {"error": "not readiness"})).encode()
+                self.send_response(503 if kind == "unready" else 200)
                 for key, value in (("Content-Type", "application/json"), ("Cache-Control", "no-store"),
                                    ("X-Content-Type-Options", "nosniff"), ("Content-Length", str(len(payload)))):
                     self.send_header(key, value)
@@ -247,6 +249,24 @@ class ProbeReadinessTest(unittest.TestCase):
                 self.assertEqual((recovered.returncode, recovered.stderr, paths),
                                  (0, "", ["/readyz"] * 3))
                 self.assertEqual(json.loads((root / "observation.json").read_bytes()), ready)
+                baseline_trace = ("--attempts", "5", "--total-deadline", "3", "--consecutive-ready", "2",
+                                  mode, "--trace-attempts")
+                trace = run(["ready", "closed", "unready", "ready", "ready"], *baseline_trace)
+                self.assertEqual((trace.returncode, paths), (0, ["/readyz"] * 5))
+                self.assertEqual(json.loads(trace.stdout), ready)
+                self.assertEqual(trace.stderr.splitlines(), [
+                    "readiness attempt 1/5: at_threshold ready=1/1 streak=1/2",
+                    "readiness attempt 2/5: early_disconnect retrying",
+                    "readiness attempt 3/5: below_threshold ready=0/1 streak=0/2",
+                    "readiness attempt 4/5: at_threshold ready=1/1 streak=1/2",
+                    "readiness attempt 5/5: at_threshold ready=1/1 streak=2/2",
+                ])
+                invalid_trace = run(["bad", "ready"], *baseline_trace)
+                self.assertEqual((invalid_trace.returncode, invalid_trace.stdout, paths), (1, "", ["/readyz"]))
+                self.assertEqual(invalid_trace.stderr.splitlines(), [
+                    "readiness attempt 1/5: unavailable",
+                    "readiness unavailable: unexpected readiness object fields",
+                ])
             finally:
                 server.shutdown()
                 thread.join(timeout=5)

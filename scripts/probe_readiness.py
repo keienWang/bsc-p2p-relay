@@ -111,13 +111,19 @@ def remaining_seconds(deadline):
     return remaining
 
 
-def may_retry_transport(error, args):
-    if args.retry_early_disconnect and isinstance(error, http.client.RemoteDisconnected):
-        return True  # EOF before any HTTP status, not an incomplete body.
-    return (args.retry_connection_refused
-            and type(error) is urllib.error.URLError
+def transport_failure(error):
+    if isinstance(error, http.client.RemoteDisconnected):
+        return "early_disconnect"  # EOF before any HTTP status, not an incomplete body.
+    if (type(error) is urllib.error.URLError
             and isinstance(error.reason, ConnectionRefusedError)
-            and error.reason.errno == errno.ECONNREFUSED)
+            and error.reason.errno == errno.ECONNREFUSED):
+        return "connection_refused"
+    return None
+
+
+def trace_attempt(args, attempt, outcome, detail=""):
+    if args.trace_attempts:
+        print(f"readiness attempt {attempt}/{args.attempts}: {outcome}{detail}", file=sys.stderr)
 
 
 def observe_readiness(args):
@@ -134,7 +140,12 @@ def observe_readiness(args):
             result = probe(args.api, fetch_deadline)
         except OBSERVATION_ERRORS as error:
             remaining_seconds(deadline)  # Report the total deadline if it has elapsed.
-            if attempt >= args.attempts or not may_retry_transport(error, args):
+            failure = transport_failure(error)
+            retry = attempt < args.attempts and (
+                (failure == "early_disconnect" and args.retry_early_disconnect)
+                or (failure == "connection_refused" and args.retry_connection_refused))
+            trace_attempt(args, attempt, failure or "unavailable", " retrying" if retry else "")
+            if not retry:
                 raise
             consecutive = 0
         else:
@@ -143,11 +154,14 @@ def observe_readiness(args):
             if expected_network is None:
                 expected_network = result["network"]
             elif result["network"] != expected_network:
+                trace_attempt(args, attempt, "network_mismatch")
                 raise ValueError(f"network mismatch: expected {expected_network}, reported {result['network']}")
-            if result["ready_peers"] >= args.min_ready_peers:
-                consecutive += 1
-            else:
-                consecutive = 0
+            meets_threshold = result["ready_peers"] >= args.min_ready_peers
+            consecutive = consecutive + 1 if meets_threshold else 0
+            if args.trace_attempts:
+                trace_attempt(args, attempt, "at_threshold" if meets_threshold else "below_threshold",
+                              f" ready={result['ready_peers']}/{args.min_ready_peers}"
+                              f" streak={consecutive}/{args.consecutive_ready}")
             if consecutive >= args.consecutive_ready or attempt == args.attempts:
                 return result, consecutive
         remaining = remaining_seconds(deadline)
@@ -176,6 +190,8 @@ def main(argv=None):
                         help="retry loopback connection refusal; requires multiple attempts and a total deadline")
     parser.add_argument("--retry-early-disconnect", action="store_true",
                         help="retry a connection closed before the HTTP status; requires multiple attempts and a total deadline")
+    parser.add_argument("--trace-attempts", action="store_true",
+                        help="write bounded per-attempt outcomes to stderr without changing the final observation")
     parser.add_argument("--output", type=pathlib.Path, metavar="FILE",
                         help="save the validated observation to a new file instead of stdout")
     parser.add_argument("--ready-only", action="store_true",
