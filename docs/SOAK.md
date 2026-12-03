@@ -154,6 +154,10 @@ final probes. The new `all_http_*` counters include prefill as well, so a warmup
 failure cannot disappear into an unmatched error denominator. In both groups,
 `*_requests` means responses received, not attempted requests; `*_attempts`
 includes client failures. `phase_*_attempts` partitions the full request count.
+Before accepting a saved success report, the wrapper reconciles both HTTP
+count groups against those phase totals, checks occupancy-prefill and active
+counts, and verifies the full-queue rejection and expired writes in the
+expiry scenario. A set of success flags alone is not a usable result.
 Response schema validation occurs after the measured client response-body read;
 its CPU/allocations affect the shared harness but are not added to that RTT.
 

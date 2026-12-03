@@ -114,17 +114,75 @@ def validate_successful_unique_scenario(scenario, key):
         raise ValueError(f"required report.json HTTP totals do not match the attempt ledger: {key}")
 
 
+SOAK_PHASES = ("prefill", "active_load", "cache_full_probe", "disconnected_probe",
+               "expiry_admission", "queue_full_probe")
+
+
+def soak_http_group(counts, prefix, expected):
+    statuses = {}
+    for status in ("202", "429", "503"):
+        statuses[status] = counts.get(prefix + status, 0)
+        if counts.get(prefix + "valid_" + status, 0) != statuses[status]:
+            return None
+    if sum(statuses.values()) != expected:
+        return None
+    if any(value and re.fullmatch(r"[1-5][0-9]{2}", key.removeprefix(prefix))
+           and key.removeprefix(prefix) not in statuses for key, value in counts.items()
+           if key.startswith(prefix)):
+        return None
+    if (not exact_counts(counts, {prefix + field: expected for field in ("attempts", "requests", "valid_responses")})
+            or any(counts.get(prefix + field, 0) for field in ("client_error", "invalid_responses"))):
+        return None
+    return statuses
+
+
+def validate_successful_soak_scenario(scenario, key, occupancy=None):
+    error = f"required report.json HTTP/expiry evidence is incomplete or inconsistent: {key}"
+    counts = scenario.get("counts")
+    if type(counts) is not dict or not counts or not all(count(value) for value in counts.values()):
+        raise ValueError(error)
+    phases = {phase: counts.get("phase_" + phase + "_attempts", 0) for phase in SOAK_PHASES}
+    prefill = phases["prefill"]
+    total = sum(phases.values())
+    measured = soak_http_group(counts, "http_", total - prefill)
+    all_http = soak_http_group(counts, "all_http_", total)
+    if (measured is None or all_http is None
+            or all_http != {**measured, "202": measured["202"] + prefill}):
+        raise ValueError(error)
+    if occupancy is None:
+        expected_phases = dict.fromkeys(SOAK_PHASES, 0) | {"expiry_admission": 65, "queue_full_probe": 1}
+        if (phases != expected_phases
+                or measured != {"202": 65, "429": 1, "503": 0}
+                or not exact_counts(scenario, {"ttl_ms": 250})
+                or not exact_counts(counts, {"fixture_decoded": 1, "writer_skipped_expired_by_conservation": 64,
+                                             "write_completed_after_cache_expiry": 1})):
+            raise ValueError(error)
+    else:
+        active, probe = phases["active_load"], phases["cache_full_probe"]
+        skip = counts.get("full_cache_probe_skipped_not_full", 0)
+        expected_probe = (probe, skip) in (((16, 0), (0, 1)) if occupancy == 1024 else ((0, 0),))
+        if (not exact_counts(scenario, {"actual_prefill": occupancy, "warmup_queue_admissions": occupancy,
+                                        "active_http_requests": active})
+                or prefill != occupancy or active == 0 or phases["disconnected_probe"] != 1
+                or phases["expiry_admission"] or phases["queue_full_probe"] or not expected_probe
+                or measured["503"] != 1 or measured["429"] < probe):
+            raise ValueError(error)
+
+
 def validate_report(report, harness, unique_mode="short"):
     if (type(report) is not dict or report.get("harness_revision") != REVISIONS[harness]
             or report.get("synthetic_only") is not True):
         raise ValueError("required report.json does not identify the expected synthetic harness")
     if harness == "soak":
-        for key in ("occupancy_900", "occupancy_1024"):
+        occupancy_results = []
+        for occupancy in (900, 1024):
+            key = f"occupancy_{occupancy}"
             result = report.get(key)
             if type(result) is not dict or not result:
                 raise ValueError(f"required report.json lacks a soak occupancy result: {key}")
             if result.get("passed") is not True or result.get("partial_due_to_early_failure", False) is not False:
                 raise ValueError(f"required report.json does not record a successful soak occupancy result: {key}")
+            occupancy_results.append((result, key, occupancy))
         if report.get("passed") is not True:
             raise ValueError("required report.json does not record a successful soak result")
         expiry = report.get("expiry_and_queue_full")
@@ -132,6 +190,9 @@ def validate_report(report, harness, unique_mode="short"):
             raise ValueError("required report.json lacks a soak expiry and queue-full result")
         if expiry.get("passed") is not True or expiry.get("partial_due_to_early_failure", False) is not False:
             raise ValueError("required report.json does not record a successful soak result: expiry_and_queue_full")
+        for result, key, occupancy in occupancy_results:
+            validate_successful_soak_scenario(result, key, occupancy)
+        validate_successful_soak_scenario(expiry, "expiry_and_queue_full")
     elif unique_mode == "failure-probe":
         validate_failure_probe(report)
     else:

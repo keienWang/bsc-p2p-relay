@@ -145,6 +145,23 @@ esac
             with self.subTest(kind=kind):
                 self.check_result("run_relay_soak.sh", 0, 0, report_kind=kind, diagnostic=diagnostic)
 
+    def test_soak_accepts_explicit_full_cache_probe_skip(self):
+        self.check_result("run_relay_soak.sh", 0, 0, report_kind="valid_probe_skip", should_pass=True)
+
+    def test_soak_rejects_incomplete_or_miscounted_success_evidence(self):
+        for kind, scenario in (
+            ("placeholder_soak", "occupancy_900"),
+            ("missing_active", "occupancy_900"),
+            ("boolean_count", "occupancy_900"),
+            ("miscounted_status", "occupancy_1024"),
+            ("missed_disconnect", "occupancy_1024"),
+            ("missing_queue_probe", "expiry_and_queue_full"),
+            ("missing_expired_writes", "expiry_and_queue_full"),
+        ):
+            with self.subTest(kind=kind):
+                self.check_result("run_relay_soak.sh", 0, 0, report_kind=kind,
+                                  diagnostic=f"HTTP/expiry evidence is incomplete or inconsistent: {scenario}")
+
     def test_unique_wrappers_require_evidence_for_the_selected_workload(self):
         for mode, kind, diagnostic in (
             ("--short", "missing_scenario", "lacks a unique-capacity scenario"),
@@ -225,7 +242,6 @@ case "$1" in
             TEST_REPORT_KIND=valid_unique
         fi
         case "$TEST_REPORT_KIND" in
-            valid) printf '{"harness_revision":"%s","synthetic_only":true,%s}\n' "$revision" "$metrics" > "$report";;
             valid_unique|missing_scenario|failed_scenario|missing_ledger|mismatched_ledger|invalid_ledger_entry|valid_default|wrong_mode|failure_passed|failure_verified|failure_wrong_status|failure_wrong_ledger)
                 python3 - "$report" "$TEST_REPORT_KIND" <<'FIXTURE'
 import json
@@ -282,14 +298,39 @@ FIXTURE
                     numeric_occupancy_pass) result='"passed":1';;
                 esac
                 printf '{"harness_revision":"%s","synthetic_only":true,"occupancy_900":{"passed":true},"occupancy_1024":{%s}}\\n' "$revision" "$result" > "$report";;
-            missing_soak_success|failed_soak|numeric_soak_success|missing_expiry|failed_expiry|partial_expiry)
+            valid|valid_probe_skip|missing_soak_success|failed_soak|numeric_soak_success|missing_expiry|failed_expiry|partial_expiry|placeholder_soak|missing_active|boolean_count|miscounted_status|missed_disconnect|missing_queue_probe|missing_expired_writes)
                 python3 - "$report" "$TEST_REPORT_KIND" <<'SOAK_FIXTURE'
 import json
 import sys
 path, kind = sys.argv[1:]
+def http_counts(prefix, status_counts):
+    counts = sum(status_counts.values())
+    result = {prefix + field: counts for field in ("attempts", "requests", "valid_responses")}
+    for status, count in status_counts.items():
+        result[prefix + status] = count
+        result[prefix + "valid_" + status] = count
+    return result
+
+def occupancy(size, skip=False):
+    cache_probe = 16 if size == 1024 and not skip else 0
+    before = {"202": 10, "429": cache_probe, "503": 1}
+    counts = http_counts("http_", before)
+    counts.update(http_counts("all_http_", dict(before, **{"202": size + 10})))
+    counts.update(phase_prefill_attempts=size, phase_active_load_attempts=10,
+                  phase_disconnected_probe_attempts=1, phase_cache_full_probe_attempts=cache_probe)
+    if skip:
+        counts["full_cache_probe_skipped_not_full"] = 1
+    return {"passed": True, "actual_prefill": size, "warmup_queue_admissions": size,
+            "active_http_requests": 10, "counts": counts}
+
+expiry = http_counts("http_", {"202": 65, "429": 1})
+expiry.update(http_counts("all_http_", {"202": 65, "429": 1}))
+expiry.update(phase_expiry_admission_attempts=65, phase_queue_full_probe_attempts=1,
+              fixture_decoded=1, writer_skipped_expired_by_conservation=64,
+              write_completed_after_cache_expiry=1)
 value = dict(synthetic_only=True, harness_revision="http-fail-closed-v2", passed=True,
-             occupancy_900={"passed": True}, occupancy_1024={"passed": True},
-             expiry_and_queue_full={"passed": True})
+             occupancy_900=occupancy(900), occupancy_1024=occupancy(1024, skip=kind == "valid_probe_skip"),
+             expiry_and_queue_full={"passed": True, "ttl_ms": 250, "counts": expiry})
 if kind == "missing_soak_success":
     del value["passed"]
 elif kind == "failed_soak":
@@ -302,6 +343,20 @@ elif kind == "failed_expiry":
     value["expiry_and_queue_full"]["passed"] = False
 elif kind == "partial_expiry":
     value["expiry_and_queue_full"]["partial_due_to_early_failure"] = True
+elif kind == "placeholder_soak":
+    value["occupancy_900"] = {"passed": True}
+elif kind == "missing_active":
+    del value["occupancy_900"]["active_http_requests"]
+elif kind == "boolean_count":
+    value["occupancy_900"]["counts"]["http_503"] = True
+elif kind == "miscounted_status":
+    value["occupancy_1024"]["counts"]["http_429"] += 1
+elif kind == "missed_disconnect":
+    del value["occupancy_1024"]["counts"]["phase_disconnected_probe_attempts"]
+elif kind == "missing_queue_probe":
+    del expiry["phase_queue_full_probe_attempts"]
+elif kind == "missing_expired_writes":
+    del expiry["writer_skipped_expired_by_conservation"]
 with open(path, "w", encoding="utf-8") as out:
     json.dump(value, out)
 SOAK_FIXTURE
