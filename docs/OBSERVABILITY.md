@@ -233,9 +233,13 @@ either violation exits `1` without creating the output file. This does not
 require activity or change the recorded statistics. To discard a capture taken
 outside a requested sampling window before creating a file, add
 `--max-observation-gap-ms 250` alongside `--same-instance-as`. The recorded
-gap must be nonnegative and at most 250 ms, inclusive, with nanosecond precision.
-Add `--require-forward-time` if equality is also unacceptable. This compares
-the two recorded timestamps, not the age relative to the caller's clock.
+gap must be nonnegative and at most 250 ms, inclusive. To reject captures
+taken too soon as well, add `--min-observation-gap-ms 200`: only gaps in
+[200, 250] ms can create the output file, using nanosecond precision. Both
+bounds are optional and require a baseline; the minimum cannot exceed the
+maximum. With only a maximum, add `--require-forward-time` if equality is
+unacceptable. This compares the two recorded timestamps, not the age relative
+to the caller's clock, and does not retry or wait for the next sample.
 
 ### Collector/comparator command-line regression
 

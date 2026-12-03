@@ -124,6 +124,11 @@ def observed_gap_ns(before, after):
     return (gap.days * 86400 + gap.seconds) * 1_000_000_000 + int(after_fraction) - int(before_fraction)
 
 
+def require_minimum_gap(gap_ns, minimum_ms):
+    if gap_ns < minimum_ms * 1_000_000:
+        raise ValueError(f"observation gap is below {minimum_ms} ms (recorded {gap_ns} ns)")
+
+
 def require_maximum_gap(gap_ns, maximum_ms):
     if gap_ns < 0:
         raise ValueError(f"observation gap is negative (recorded {gap_ns} ns)")
@@ -226,7 +231,12 @@ def fetch_time_limit(seconds):
 
 def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
             require_forward_time=False, require_nondecreasing_counters=False, max_observation_age_ms=None,
-            max_observation_gap_ms=None):
+            min_observation_gap_ms=None, max_observation_gap_ms=None):
+    if min_observation_gap_ms is not None and same_instance_as is None:
+        raise ValueError("minimum observation gap requires a baseline snapshot")
+    if (min_observation_gap_ms is not None and max_observation_gap_ms is not None
+            and min_observation_gap_ms > max_observation_gap_ms):
+        raise ValueError("minimum observation gap cannot exceed maximum")
     if max_observation_gap_ms is not None and same_instance_as is None:
         raise ValueError("maximum observation gap requires a baseline snapshot")
     if require_nondecreasing_counters and same_instance_as is None:
@@ -250,9 +260,12 @@ def capture(address, destination, *, same_instance_as=None, fetch_deadline=None,
         if (require_forward_time
                 and observed_time_key(value["observed_at"]) <= observed_time_key(baseline["observed_at"])):
             raise ValueError("captured observed_at must be strictly later than baseline observed_at")
-        if max_observation_gap_ms is not None:
+        if min_observation_gap_ms is not None or max_observation_gap_ms is not None:
             gap = observed_gap_ns(baseline["observed_at"], value["observed_at"])
-            require_maximum_gap(gap, max_observation_gap_ms)
+            if min_observation_gap_ms is not None:
+                require_minimum_gap(gap, min_observation_gap_ms)
+            if max_observation_gap_ms is not None:
+                require_maximum_gap(gap, max_observation_gap_ms)
         if require_nondecreasing_counters:
             counter_deltas(baseline, value)
     if max_observation_age_ms is not None:
@@ -274,10 +287,18 @@ def main(argv=None):
                         help="optional POSIX wall-clock limit for the fetch, 0.001 to 60 seconds")
     parser.add_argument("--max-observation-age-ms", type=parse_observation_age_ms, metavar="MILLISECONDS",
                         help="reject observed_at in the future or older than 1 to 60000 ms against the local wall clock")
+    parser.add_argument("--min-observation-gap-ms", type=lambda value: parse_gap_ms(value, "minimum"),
+                        metavar="MILLISECONDS",
+                        help="require a gap of at least this many ms from --same-instance-as")
     parser.add_argument("--max-observation-gap-ms", type=lambda value: parse_gap_ms(value, "maximum"),
                         metavar="MILLISECONDS",
                         help="require a nonnegative gap no larger than this many ms from --same-instance-as")
     args = parser.parse_args(argv)
+    if args.min_observation_gap_ms is not None and args.same_instance_as is None:
+        parser.error("--min-observation-gap-ms requires --same-instance-as")
+    if (args.min_observation_gap_ms is not None and args.max_observation_gap_ms is not None
+            and args.min_observation_gap_ms > args.max_observation_gap_ms):
+        parser.error("minimum observation gap cannot exceed maximum")
     if args.max_observation_gap_ms is not None and args.same_instance_as is None:
         parser.error("--max-observation-gap-ms requires --same-instance-as")
     if args.require_forward_time and args.same_instance_as is None:
@@ -289,6 +310,7 @@ def main(argv=None):
                 fetch_deadline=args.fetch_deadline, require_forward_time=args.require_forward_time,
                 require_nondecreasing_counters=args.require_nondecreasing_counters,
                 max_observation_age_ms=args.max_observation_age_ms,
+                min_observation_gap_ms=args.min_observation_gap_ms,
                 max_observation_gap_ms=args.max_observation_gap_ms)
     except (OSError, ValueError, AssertionError, RecursionError, http.client.HTTPException) as error:
         print("statistics capture failed: " + str(error), file=sys.stderr)

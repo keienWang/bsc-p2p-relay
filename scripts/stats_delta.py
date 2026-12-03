@@ -6,7 +6,8 @@ import json
 import sys
 
 from capture_stats import (counter_deltas, observed_gap_ns, observed_time_key, parse_gap_ms, parse_uint64,
-                           read_snapshot, require_maximum_gap, require_same_instance, save_new_snapshot)
+                           read_snapshot, require_maximum_gap, require_minimum_gap, require_same_instance,
+                           save_new_snapshot)
 from smoke import STATS_HTTP_FIELDS, STATS_SUBMIT_FIELDS
 
 SELECTABLE_COUNTERS = tuple(sorted(
@@ -31,8 +32,8 @@ def compare_snapshots(before, after, *, require_forward_time=False, min_gap_ms=N
         raise ValueError("after observed_at must be strictly later than before observed_at")
     if include_gap or min_gap_ms is not None or max_gap_ms is not None:
         gap_ns = observed_gap_ns(before["observed_at"], after["observed_at"])
-        if min_gap_ms is not None and gap_ns < min_gap_ms * 1_000_000:
-            raise ValueError(f"observation gap is below {min_gap_ms} ms (recorded {gap_ns} ns)")
+        if min_gap_ms is not None:
+            require_minimum_gap(gap_ns, min_gap_ms)
         if max_gap_ms is not None:
             require_maximum_gap(gap_ns, max_gap_ms)
     result = {

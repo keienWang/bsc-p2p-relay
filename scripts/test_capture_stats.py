@@ -378,6 +378,50 @@ class CaptureStatsTests(unittest.TestCase):
                 fetch.assert_not_called()
                 self.assertFalse(pathlib.Path(target).exists())
 
+    def test_capture_publishes_only_inside_the_requested_baseline_window(self):
+        before = dict(sample(), observed_at="2026-11-19T00:01:00.999999999Z")
+        for stamp, error in (
+            ("2026-11-19T00:01:01.199999998Z", "below 200 ms"),
+            ("2026-11-19T00:01:01.199999999Z", None),
+            ("2026-11-19T00:01:01.249999999Z", None),
+            ("2026-11-19T00:01:01.250000000Z", "above 250 ms"),
+        ):
+            with self.subTest(stamp=stamp), tempfile.TemporaryDirectory() as directory:
+                baseline = pathlib.Path(directory) / "before.json"
+                target = pathlib.Path(directory) / "after.json"
+                baseline.write_text(json.dumps(before), encoding="utf-8")
+                result = dict(before, observed_at=stamp)
+                args = ["127.0.0.1:8787", str(target), "--same-instance-as", str(baseline),
+                        "--min-observation-gap-ms", "200", "--max-observation-gap-ms", "250"]
+                err = io.StringIO()
+                with (mock.patch.object(capture_stats, "read_stats", return_value=result) as fetch,
+                      contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err)):
+                    self.assertEqual(capture_stats.main(args), 1 if error else 0)
+                fetch.assert_called_once()
+                if error:
+                    self.assertIn(error, err.getvalue())
+                    self.assertEqual(list(pathlib.Path(directory).iterdir()), [baseline])
+                else:
+                    self.assertEqual(json.loads(target.read_text()), result)
+
+    def test_minimum_baseline_gap_rejects_impossible_configuration_before_fetch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = str(pathlib.Path(directory) / "after.json")
+            minimum = "--min-observation-gap-ms"
+            for options, diagnostic in (
+                ([minimum, "250"], "requires --same-instance-as"),
+                ([minimum, "0"], "positive ASCII"),
+                ([minimum, "250", "--max-observation-gap-ms", "200",
+                  "--same-instance-as", "unopened.json"], "cannot exceed maximum"),
+            ):
+                with (self.subTest(options=options), contextlib.redirect_stderr(io.StringIO()) as err,
+                      mock.patch.object(capture_stats, "read_stats") as fetch, self.assertRaises(SystemExit) as code):
+                    capture_stats.main(["127.0.0.1:8787", target, *options])
+                self.assertEqual(code.exception.code, 2)
+                self.assertIn(diagnostic, err.getvalue())
+                fetch.assert_not_called()
+                self.assertFalse(pathlib.Path(target).exists())
+
     def test_maximum_observation_age_accepts_only_bounded_ascii_ms(self):
         self.assertEqual(capture_stats.parse_observation_age_ms("0001"), 1)
         self.assertEqual(capture_stats.parse_observation_age_ms("60000"), 60000)
