@@ -125,6 +125,38 @@ func TestPooledReplyBatchAllocations(t *testing.T) {
 	}
 }
 
+func TestEmptyPooledReplyPreservesWire(t *testing.T) {
+	for _, id := range []uint64{0, 1, 0x123456789abcdef, ^uint64(0)} {
+		n := loadNode(t, 512, 0, 1)
+		request := &eth.GetPooledTransactionsPacket{RequestId: id, GetPooledTransactionsRequest: []common.Hash{{1}, {2}}}
+		raw, err := rlp.EncodeToBytes(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &peerSession{queue: make(chan outbound, 1), done: make(chan struct{})}
+		if err := n.handle(p, p2p.Msg{Code: eth.GetPooledTransactionsMsg, Size: uint32(len(raw)), Payload: bytes.NewReader(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		out := <-p.queue
+		wire, err := rlp.EncodeToBytes(n.outboundData(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, err := rlp.EncodeToBytes(pooledResponse{RequestID: id})
+		if err != nil || !bytes.Equal(wire, before) {
+			t.Fatalf("id=%d: different wire bytes: %x vs %x (err=%v)", id, wire, before, err)
+		}
+		var packet eth.PooledTransactionsPacket
+		if err := rlp.DecodeBytes(wire, &packet); err != nil {
+			t.Fatal(err)
+		}
+		items, err := packet.List.Items()
+		if out.code != eth.PooledTransactionsMsg || packet.RequestId != id || err != nil || len(items) != 0 {
+			t.Fatalf("code=%d id=%d decoded request=%d length=%d err=%v", out.code, id, packet.RequestId, len(items), err)
+		}
+	}
+}
+
 func TestEmptyPooledReplyAssemblyAllocationBudget(t *testing.T) {
 	n := loadNode(t, 512, 0, 1)
 	out := outbound{code: eth.PooledTransactionsMsg, data: pooledReply{
@@ -132,6 +164,9 @@ func TestEmptyPooledReplyAssemblyAllocationBudget(t *testing.T) {
 	}}
 	var wire any // Force the assembled value to survive the timed closure.
 	got := testing.AllocsPerRun(100, func() { wire = n.outboundData(out) })
+	if empty, ok := wire.(emptyListResponse); !ok || empty.RequestID != 0x123456789abcdef {
+		t.Fatal("empty reply must retain only the request ID")
+	}
 	runtime.KeepAlive(wire)
 	if got > 1 {
 		t.Fatalf("empty pooled reply assembly allocated %.0f times, want at most 1", got)

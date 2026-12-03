@@ -67,8 +67,8 @@ type pooledResponse struct {
 }
 
 // The zero-length array is always an RLP list, never an empty string.
-// No historical headers, bodies or receipts can be attached to this reply.
-type emptyHistoryResponse struct {
+// Historical replies and pooled misses share this compact wire shape.
+type emptyListResponse struct {
 	RequestID uint64
 	Items     [0]rlp.RawValue
 }
@@ -615,7 +615,7 @@ func (n *Node) handle(p *peerSession, msg p2p.Msg) error {
 		if err := msg.Decode(&q); err != nil {
 			return err
 		}
-		return enqueue(p, eth.BlockHeadersMsg, emptyHistoryResponse{RequestID: q.RequestId})
+		return enqueue(p, eth.BlockHeadersMsg, emptyListResponse{RequestID: q.RequestId})
 	case eth.GetBlockBodiesMsg, eth.GetReceiptsMsg:
 		var q historyHashRequest
 		if err := msg.Decode(&q); err != nil {
@@ -625,7 +625,7 @@ func (n *Node) handle(p *peerSession, msg p2p.Msg) error {
 		if msg.Code == eth.GetReceiptsMsg {
 			code = eth.ReceiptsMsg
 		}
-		return enqueue(p, code, emptyHistoryResponse{RequestID: q.requestID})
+		return enqueue(p, code, emptyListResponse{RequestID: q.requestID})
 	case eth.GetPooledTransactionsMsg:
 		var q struct {
 			RequestID uint64
@@ -655,7 +655,11 @@ func (n *Node) outboundData(out outbound) any {
 	if !ok {
 		return out.data
 	}
-	return pooledResponse{reply.requestID, n.cache.pooledTransactions(reply.hashes, time.Now(), maxRequestMessage/2)}
+	txs := n.cache.pooledTransactions(reply.hashes, time.Now(), maxRequestMessage/2)
+	if len(txs) == 0 {
+		return emptyListResponse{RequestID: reply.requestID}
+	}
+	return pooledResponse{RequestID: reply.requestID, Transactions: txs}
 }
 
 // Periodic maintenance also releases expired per-peer hash metadata while idle.
