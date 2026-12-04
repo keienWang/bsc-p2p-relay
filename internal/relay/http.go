@@ -12,13 +12,23 @@ import (
 	"strings"
 )
 
+func isLiteralLoopback(host string) bool {
+	// The API defaults and most local observations use these exact hosts.
+	// Keep the standard parser for every alternative spelling and address.
+	switch host {
+	case "127.0.0.1", "::1":
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func LoopbackAddress(address string) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return err
 	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
+	if !isLiteralLoopback(host) {
 		return errors.New("HTTP API must bind to a literal loopback IP in this milestone")
 	}
 	return nil
@@ -87,8 +97,7 @@ func (n *Node) httpHandler(observeOnly bool) http.Handler {
 			host = h
 		}
 		host = strings.Trim(host, "[]")
-		ip := net.ParseIP(host)
-		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if host != "localhost" && !isLiteralLoopback(host) {
 			apiError(w, 403, "invalid local Host header")
 			return
 		}
