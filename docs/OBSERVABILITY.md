@@ -494,10 +494,11 @@ Add `--trace-attempts` when diagnosing why a local recovery check stopped. It
 prints at most one short line per classified attempt on stderr, including whether
 a transport error is retrying and the peer threshold and current streak for
 validated samples. Each classified line includes monotonic `elapsed_ms` for
-the fetch and validation, excluding the retry sleep. A sample that missed the
-total deadline is not logged as
-valid. No intermediate JSON is printed or saved, and stdout, the snapshot and
-exit status keep their usual meaning.
+the fetch and validation, excluding the retry sleep. If a started fetch returns
+or fails after the total deadline, its trace says `total_deadline`; it is not
+counted as a sample. Expiry between attempts does not add a trace line. No
+intermediate JSON is printed or saved, and stdout, the snapshot and exit
+status keep their usual meaning.
 
 To preserve a snapshot without truncating a prior file through shell
 redirection, use a new filename:

@@ -27,6 +27,27 @@ def health(**changes):
 
 
 class ProbeReadinessTest(unittest.TestCase):
+    def test_total_deadline_traces_started_attempt_without_publishing(self):
+        outcomes = ({"return_value": health(ready_peers=1, connected_peers=1)},
+                    {"side_effect": TimeoutError("fetch deadline exceeded")})
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / "late.json"
+            for outcome in outcomes:
+                with (self.subTest(outcome=outcome),
+                      mock.patch("probe_readiness.probe", **outcome) as probe,
+                      mock.patch("probe_readiness.time.monotonic", side_effect=[0, 0.5, 1.1]),
+                      mock.patch("probe_readiness.time.monotonic_ns", side_effect=[500_000_000, 1_100_000_000]),
+                      contextlib.redirect_stderr(io.StringIO()) as stderr,
+                      contextlib.redirect_stdout(io.StringIO()) as stdout):
+                    code = main(["127.0.0.1:8787", "--total-deadline", "1", "--trace-attempts",
+                                 "--output", str(target)])
+                    self.assertEqual((code, stdout.getvalue(), target.exists()), (1, "", False))
+                    probe.assert_called_once_with("127.0.0.1:8787", 0.5)
+                    self.assertEqual(stderr.getvalue().splitlines(), [
+                        "readiness attempt 1/1: total_deadline elapsed_ms=600.000",
+                        "readiness unavailable: readiness total deadline exceeded",
+                    ])
+
     def test_contract_rejects_non_health_and_inconsistent_status(self):
         cases = ((health(), 200), (health(ready_peers=1, connected_peers=1), 503),
                  (health(ready_peers=1, connected_peers=0), 200),

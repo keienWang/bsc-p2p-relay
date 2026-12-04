@@ -129,6 +129,14 @@ def trace_attempt(args, attempt, started_ns, outcome, detail=""):
               f"elapsed_ms={millis}.{fraction:03d}", file=sys.stderr)
 
 
+def check_attempt_deadline(deadline, args, attempt, started_ns):
+    try:
+        remaining_seconds(deadline)
+    except TimeoutError:
+        trace_attempt(args, attempt, started_ns, "total_deadline")
+        raise
+
+
 def observe_readiness(args):
     deadline = None if args.total_deadline is None else time.monotonic() + args.total_deadline
     delay = (args.retry_interval_ms or DEFAULT_RETRY_INTERVAL_MS) / 1000
@@ -143,7 +151,7 @@ def observe_readiness(args):
         try:
             result = probe(args.api, fetch_deadline)
         except OBSERVATION_ERRORS as error:
-            remaining_seconds(deadline)  # Report the total deadline if it has elapsed.
+            check_attempt_deadline(deadline, args, attempt, started_ns)
             failure = transport_failure(error)
             retry = attempt < args.attempts and (
                 (failure == "early_disconnect" and args.retry_early_disconnect)
@@ -154,7 +162,7 @@ def observe_readiness(args):
             consecutive = 0
         else:
             # Never publish a sample delivered after the deadline.
-            remaining_seconds(deadline)
+            check_attempt_deadline(deadline, args, attempt, started_ns)
             if expected_network is None:
                 expected_network = result["network"]
             elif result["network"] != expected_network:
