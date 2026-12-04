@@ -84,6 +84,24 @@ class ProbeReadinessTest(unittest.TestCase):
                 self.assertEqual(bad.exception.code, 2)
                 probe.assert_not_called()
 
+    def test_attempt_trace_times_fetch_instead_of_retry_sleep(self):
+        ready = health(ready_peers=1, connected_peers=1)
+        unready = health()
+        argv = ["127.0.0.1:8787", "--attempts", "2", "--fetch-deadline", "1", "--trace-attempts"]
+        out, err = io.StringIO(), io.StringIO()
+        with (mock.patch("probe_readiness.probe", side_effect=[unready, ready]),
+              mock.patch("probe_readiness.time.monotonic_ns",
+                         side_effect=[0, 12_345_678, 262_345_678, 267_989_000]),
+              mock.patch("probe_readiness.time.sleep") as sleep,
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+            self.assertEqual(main(argv), 0)
+        sleep.assert_called_once_with(.25)
+        self.assertEqual(json.loads(out.getvalue()), ready)
+        self.assertEqual(err.getvalue().splitlines(), [
+            "readiness attempt 1/2: below_threshold ready=0/1 streak=0/1 elapsed_ms=12.345",
+            "readiness attempt 2/2: at_threshold ready=1/1 streak=1/1 elapsed_ms=5.643",
+        ])
+
     def test_retry_interval_is_bounded_by_the_total_deadline(self):
         ready = health(ready_peers=1, connected_peers=1)
         argv = ["127.0.0.1:8787", "--attempts", "3", "--total-deadline", "1",
@@ -254,7 +272,11 @@ class ProbeReadinessTest(unittest.TestCase):
                 trace = run(["ready", "closed", "unready", "ready", "ready"], *baseline_trace)
                 self.assertEqual((trace.returncode, paths), (0, ["/readyz"] * 5))
                 self.assertEqual(json.loads(trace.stdout), ready)
-                self.assertEqual(trace.stderr.splitlines(), [
+                trace_lines = [line.rsplit(" elapsed_ms=", 1) for line in trace.stderr.splitlines()]
+                self.assertTrue(all(len(line) == 2 for line in trace_lines), trace.stderr)
+                for _, elapsed in trace_lines:
+                    self.assertRegex(elapsed, r"^\d+\.\d{3}$")
+                self.assertEqual([line[0] for line in trace_lines], [
                     "readiness attempt 1/5: at_threshold ready=1/1 streak=1/2",
                     "readiness attempt 2/5: early_disconnect retrying",
                     "readiness attempt 3/5: below_threshold ready=0/1 streak=0/2",
@@ -263,10 +285,9 @@ class ProbeReadinessTest(unittest.TestCase):
                 ])
                 invalid_trace = run(["bad", "ready"], *baseline_trace)
                 self.assertEqual((invalid_trace.returncode, invalid_trace.stdout, paths), (1, "", ["/readyz"]))
-                self.assertEqual(invalid_trace.stderr.splitlines(), [
-                    "readiness attempt 1/5: unavailable",
-                    "readiness unavailable: unexpected readiness object fields",
-                ])
+                first, second = invalid_trace.stderr.splitlines()
+                self.assertRegex(first, r"^readiness attempt 1/5: unavailable elapsed_ms=\d+\.\d{3}$")
+                self.assertEqual(second, "readiness unavailable: unexpected readiness object fields")
             finally:
                 server.shutdown()
                 thread.join(timeout=5)

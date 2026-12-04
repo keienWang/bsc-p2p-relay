@@ -121,9 +121,12 @@ def transport_failure(error):
     return None
 
 
-def trace_attempt(args, attempt, outcome, detail=""):
-    if args.trace_attempts:
-        print(f"readiness attempt {attempt}/{args.attempts}: {outcome}{detail}", file=sys.stderr)
+def trace_attempt(args, attempt, started_ns, outcome, detail=""):
+    if started_ns is not None:
+        microseconds = (time.monotonic_ns() - started_ns) // 1000
+        millis, fraction = divmod(microseconds, 1000)
+        print(f"readiness attempt {attempt}/{args.attempts}: {outcome}{detail} "
+              f"elapsed_ms={millis}.{fraction:03d}", file=sys.stderr)
 
 
 def observe_readiness(args):
@@ -136,6 +139,7 @@ def observe_readiness(args):
         fetch_deadline = args.fetch_deadline
         if remaining is not None:
             fetch_deadline = remaining if fetch_deadline is None else min(fetch_deadline, remaining)
+        started_ns = time.monotonic_ns() if args.trace_attempts else None
         try:
             result = probe(args.api, fetch_deadline)
         except OBSERVATION_ERRORS as error:
@@ -144,7 +148,7 @@ def observe_readiness(args):
             retry = attempt < args.attempts and (
                 (failure == "early_disconnect" and args.retry_early_disconnect)
                 or (failure == "connection_refused" and args.retry_connection_refused))
-            trace_attempt(args, attempt, failure or "unavailable", " retrying" if retry else "")
+            trace_attempt(args, attempt, started_ns, failure or "unavailable", " retrying" if retry else "")
             if not retry:
                 raise
             consecutive = 0
@@ -154,12 +158,12 @@ def observe_readiness(args):
             if expected_network is None:
                 expected_network = result["network"]
             elif result["network"] != expected_network:
-                trace_attempt(args, attempt, "network_mismatch")
+                trace_attempt(args, attempt, started_ns, "network_mismatch")
                 raise ValueError(f"network mismatch: expected {expected_network}, reported {result['network']}")
             meets_threshold = result["ready_peers"] >= args.min_ready_peers
             consecutive = consecutive + 1 if meets_threshold else 0
             if args.trace_attempts:
-                trace_attempt(args, attempt, "at_threshold" if meets_threshold else "below_threshold",
+                trace_attempt(args, attempt, started_ns, "at_threshold" if meets_threshold else "below_threshold",
                               f" ready={result['ready_peers']}/{args.min_ready_peers}"
                               f" streak={consecutive}/{args.consecutive_ready}")
             if consecutive >= args.consecutive_ready or attempt == args.attempts:
@@ -191,7 +195,7 @@ def main(argv=None):
     parser.add_argument("--retry-early-disconnect", action="store_true",
                         help="retry a connection closed before the HTTP status; requires multiple attempts and a total deadline")
     parser.add_argument("--trace-attempts", action="store_true",
-                        help="write bounded per-attempt outcomes to stderr without changing the final observation")
+                        help="write bounded per-attempt outcomes and fetch times to stderr")
     parser.add_argument("--output", type=pathlib.Path, metavar="FILE",
                         help="save the validated observation to a new file instead of stdout")
     parser.add_argument("--ready-only", action="store_true",

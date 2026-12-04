@@ -493,7 +493,9 @@ immediately; the final exhausted transport error exits `1` without publishing.
 Add `--trace-attempts` when diagnosing why a local recovery check stopped. It
 prints at most one short line per classified attempt on stderr, including whether
 a transport error is retrying and the peer threshold and current streak for
-validated samples. A sample that missed the total deadline is not logged as
+validated samples. Each classified line includes monotonic `elapsed_ms` for
+the fetch and validation, excluding the retry sleep. A sample that missed the
+total deadline is not logged as
 valid. No intermediate JSON is printed or saved, and stdout, the snapshot and
 exit status keep their usual meaning.
 
