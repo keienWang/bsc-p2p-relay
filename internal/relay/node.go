@@ -278,7 +278,17 @@ func (n *Node) Start() error {
 func (n *Node) maintenanceLoop(ticks <-chan time.Time) {
 	for {
 		select {
-		case <-ticks:
+		case _, ok := <-ticks:
+			if !ok {
+				return
+			}
+			// A queued tick can win the outer select even after stop closes.
+			// Avoid starting another cache and peer sweep during shutdown.
+			select {
+			case <-n.stop:
+				return
+			default:
+			}
 			// A tick can describe an older scheduled instant after a stall.
 			// Evaluate expiry at the start of the actual maintenance pass.
 			n.prune(time.Now())

@@ -152,23 +152,19 @@ func TestDelayedMaintenanceWakeUsesCurrentTime(t *testing.T) {
 	n.setPeerLocked(enode.ID{1}, p)
 	n.mu.Unlock()
 
-	ticks := make(chan time.Time)
+	ticks := make(chan time.Time, 1)
+	ticks <- now.Add(-2 * time.Hour) // an old tick predating even the expired deadline
+	close(ticks)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		n.maintenanceLoop(ticks)
 	}()
 	select {
-	case ticks <- now.Add(-2 * time.Hour): // an old tick predating even the expired deadline
-	case <-time.After(5 * time.Second):
+	case <-done: // The buffered wake has pruned before the closed source is observed.
+	case <-time.After(time.Second):
 		close(n.stop)
-		t.Fatal("maintenance worker did not receive its wake")
-	}
-	close(n.stop)
-	select {
-	case <-done: // The only selected wake has finished pruning.
-	case <-time.After(5 * time.Second):
-		t.Fatal("maintenance did not stop")
+		t.Fatal("maintenance did not return after its clock closed")
 	}
 
 	// Observe physical storage; Health would independently prune the cache.
@@ -184,6 +180,26 @@ func TestDelayedMaintenanceWakeUsesCurrentTime(t *testing.T) {
 	n.submitMu.Unlock()
 	if expiredSent || !liveSent {
 		t.Errorf("sent expired present=%v live present=%v, want false/true", expiredSent, liveSent)
+	}
+}
+
+func TestStoppedMaintenanceDoesNotPruneQueuedTick(t *testing.T) {
+	// When both channels are ready, the outer select can choose either.
+	// Repeat against the terminal state to exercise both choices.
+	tx := types.NewTx(&types.LegacyTx{Nonce: 1})
+	now := time.Now()
+	for i := 0; i < 32; i++ {
+		n := bareNode(t)
+		if fresh, err := n.cache.add(tx, now.Add(-2*time.Minute)); err != nil || !fresh {
+			t.Fatalf("fixture cache insertion = %v, %v", fresh, err)
+		}
+		close(n.stop)
+		ticks := make(chan time.Time, 1)
+		ticks <- now
+		n.maintenanceLoop(ticks)
+		if n.cache.entries[tx.Hash()] == nil {
+			t.Fatal("maintenance pruned an expired entry after shutdown was visible")
+		}
 	}
 }
 
