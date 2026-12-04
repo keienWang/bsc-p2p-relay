@@ -63,6 +63,27 @@ func TestValidateConfigAndNewShareChecks(t *testing.T) {
 	}
 }
 
+func TestInvalidStaticPeerDiagnosticDoesNotEchoInput(t *testing.T) {
+	key, err := crypto.HexToECDSA(strings.Repeat("0", 63) + "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := enode.NewV4(&key.PublicKey, net.IPv4(127, 0, 0, 1), 30311, 30311).URLv4()
+	for _, bad := range []string{"enode://synthetic-private-endpoint@[::", "enr:synthetic-private-endpoint!"} {
+		cfg := DefaultConfig()
+		cfg.NoDiscovery, cfg.Peers = true, []string{first, bad}
+		const want = "invalid peer: --peer #2 must be a valid enode:// URL or enr: record"
+		checkErr := ValidateConfig(cfg)
+		n, startErr := New(cfg)
+		if n != nil {
+			n.Close()
+		}
+		if n != nil || checkErr == nil || startErr == nil || checkErr.Error() != want || startErr.Error() != want {
+			t.Fatalf("expected the same indexed, non-echoing diagnostic from offline validation and construction; got %v / %v", checkErr, startErr)
+		}
+	}
+}
+
 func TestNoDiscoveryRequiresStaticPeerDialAddress(t *testing.T) {
 	key, err := crypto.HexToECDSA(strings.Repeat("0", 63) + "1")
 	if err != nil {

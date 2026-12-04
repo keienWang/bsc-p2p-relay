@@ -183,7 +183,9 @@ func prepareConfig(cfg Config) (preparedConfig, error) {
 	for position, url := range cfg.Peers {
 		peer, err := enode.Parse(enode.ValidSchemes, url)
 		if err != nil {
-			return preparedConfig{}, fmt.Errorf("invalid peer: %w", err)
+			// Upstream URL parse errors can include the entire input.
+			// Report the position without copying peer details to logs.
+			return preparedConfig{}, fmt.Errorf("invalid peer: --peer #%d must be a valid enode:// URL or enr: record", position+1)
 		}
 		if cfg.NoDiscovery {
 			// An identity-only record needs discovery to resolve it. Complete

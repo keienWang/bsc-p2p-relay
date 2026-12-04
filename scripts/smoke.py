@@ -219,6 +219,15 @@ def check_configuration_cli(binary, work):
                         f"configuration rejection did not report {expected!r}")
             require("experimental relay started" not in result.stdout + result.stderr,
                     "configuration check unexpectedly announced startup")
+        malformed_peer = "enode://synthetic-private-endpoint@[::"
+        for prefix in (command, command[:1] + command[2:]):
+            refused = subprocess.run(prefix + ["--peer", peer_identity + "@127.0.0.1:30311",
+                                              "--peer", malformed_peer], cwd=work, stdin=subprocess.DEVNULL,
+                                     capture_output=True, text=True, timeout=5, check=False)
+            require(refused.returncode == 1 and not refused.stdout
+                    and "invalid peer: --peer #2" in refused.stderr
+                    and "synthetic-private-endpoint" not in refused.stderr,
+                    "malformed peer must report its position without echoing the input")
         # JSON mode is still purely offline, even though both ports are held.
         report = subprocess.run(command + ["--config-json", "--network", "testnet", "--observe-only",
                                           "--peer", peer_identity + "@relay-fixture.invalid:30311",

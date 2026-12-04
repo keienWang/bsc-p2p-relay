@@ -64,6 +64,9 @@ at the first positional argument, so allowing leftovers could silently ignore
 later flags such as `--network testnet`. For explicit boolean values use
 `--no-discovery=false` or `--no-discovery=true`, not `--no-discovery false`.
 The positional-error message deliberately does not print supplied arguments.
+A malformed static peer is reported by its one-based `--peer` position rather
+than echoing the supplied URL or record. Check that entry for a valid
+`enode://` URL or `enr:` record.
 
 <!-- operations-flags:start -->
 | Flag | Default | Validation or consequence |
