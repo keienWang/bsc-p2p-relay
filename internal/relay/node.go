@@ -171,8 +171,16 @@ func ValidateConfig(cfg Config) error {
 }
 
 func prepareConfig(cfg Config) (preparedConfig, error) {
-	if cfg.MaxPeers < 1 || cfg.MaxPeers > 200 || cfg.CacheCount < 1 || cfg.CacheBytes < MaxRawTransaction || cfg.CacheTTL <= 0 {
-		return preparedConfig{}, errors.New("invalid peer or cache limits")
+	const invalidLimits = "invalid peer or cache limits: "
+	switch {
+	case cfg.MaxPeers < 1 || cfg.MaxPeers > 200:
+		return preparedConfig{}, errors.New(invalidLimits + "--max-peers must be in 1..200")
+	case cfg.CacheCount < 1:
+		return preparedConfig{}, errors.New(invalidLimits + "--cache-count must be at least 1")
+	case cfg.CacheBytes < MaxRawTransaction:
+		return preparedConfig{}, fmt.Errorf(invalidLimits+"--cache-bytes must be at least %d", MaxRawTransaction)
+	case cfg.CacheTTL <= 0:
+		return preparedConfig{}, errors.New(invalidLimits + "--cache-ttl must be positive")
 	}
 	genesis, err := genesisConstructor(cfg.Network)
 	if err != nil {

@@ -30,7 +30,14 @@ func TestValidateConfigAndNewShareChecks(t *testing.T) {
 		{"testnet without peer", func(c *Config) { c.Network = "testnet" }, "testnet requires", "", 0, false},
 		{"unknown network", func(c *Config) { c.Network = "invalid" }, "network must be", "", 0, false},
 		{"invalid peer after valid one", func(c *Config) { c.Peers = []string{peer, "invalid"} }, "invalid peer:", "", 0, false},
-		{"out of bounds", func(c *Config) { c.CacheTTL = 0 }, "invalid peer or cache limits", "", 0, false},
+		{"peer ceiling", func(c *Config) { c.MaxPeers = 201 }, "--max-peers must be in 1..200", "", 0, false},
+		{"peer floor", func(c *Config) { c.MaxPeers = 0 }, "--max-peers must be in 1..200", "", 0, false},
+		{"cache count floor", func(c *Config) { c.CacheCount = 0 }, "--cache-count must be at least 1", "", 0, false},
+		{"cache bytes floor", func(c *Config) { c.CacheBytes = MaxRawTransaction - 1 }, "--cache-bytes must be at least 131072", "", 0, false},
+		{"zero cache TTL", func(c *Config) { c.CacheTTL = 0 }, "--cache-ttl must be positive", "", 0, false},
+		{"negative cache TTL", func(c *Config) { c.CacheTTL = -1 }, "--cache-ttl must be positive", "", 0, false},
+		{"minimum limits", func(c *Config) { c.MaxPeers, c.CacheCount, c.CacheBytes, c.CacheTTL = 1, 1, MaxRawTransaction, 1 }, "", "56", 0, true},
+		{"peer limit ceiling", func(c *Config) { c.MaxPeers = 200 }, "", "56", 0, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

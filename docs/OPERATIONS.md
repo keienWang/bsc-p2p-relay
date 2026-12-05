@@ -55,6 +55,8 @@ use. This guide does not certify that a new binary has passed its release gates.
 
 Only the following application flags are registered. `--help` displays Go's
 generated flag help. Limits are startup configuration, not hot-reload settings.
+If a peer or cache limit is out of range, startup and `--check-config` report
+the first invalid flag and its allowed bound.
 
 There are no subcommands or positional arguments. Any leftover argument causes
 startup to fail before a Node is created or either listener opens, with
