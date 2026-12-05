@@ -51,6 +51,25 @@ use. This guide does not certify that a new binary has passed its release gates.
   explicit isolated command below for local rehearsal. `--no-discovery` alone
   is not isolation if a public static peer or public P2P bind remains configured.
 
+## Jenner: relay checks and full-node upgrades are separate
+
+BNB Chain schedules mainnet activation for **2026-12-08 02:30 UTC**
+(Unix time `1796697000`). Its [operator FAQ](https://docs.bnbchain.org/faq/when-is-the-deadline-for-the-bsc-v182-mainnet-jenner-hardfork-upgrade/)
+directs mainnet BSC Geth operators to the
+[`v1.8.2-hotfix` release](https://github.com/bnb-chain/bsc/releases/tag/v1.8.2-hotfix).
+That is the upstream full-node binary recommendation; the relay build and the
+optional official-txpool test module still pin BSC `v1.8.2`. Replacing a full
+node's binary does not update the relay's dependencies.
+
+The relay's synthetic eth/68 test exercises fork IDs on both sides of the pinned
+activation timestamp. It does not show that a live peer upgraded, that a
+handshake was observed after activation, or that a transaction was included. In
+an authorized check, record the exact relay revision, observed peer release
+(if independently known), and observation time. Keep any independently
+verified canonical header (number, hash, and timestamp) separate from peer
+readiness. If there is no trusted post-fork header, report any successful
+handshake as transport evidence only.
+
 ## Implemented configuration
 
 Only the following application flags are registered. `--help` displays Go's
