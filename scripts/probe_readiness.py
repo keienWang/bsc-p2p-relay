@@ -118,6 +118,9 @@ def transport_failure(error):
             and isinstance(error.reason, ConnectionRefusedError)
             and error.reason.errno == errno.ECONNREFUSED):
         return "connection_refused"
+    if (isinstance(error, TimeoutError)
+            or (type(error) is urllib.error.URLError and isinstance(error.reason, TimeoutError))):
+        return "fetch_timeout"
     return None
 
 

@@ -496,7 +496,8 @@ a transport error is retrying and the peer threshold and current streak for
 validated samples. Each classified line includes monotonic `elapsed_ms` for
 the fetch and validation, excluding the retry sleep. If a started fetch returns
 or fails after the total deadline, its trace says `total_deadline`; it is not
-counted as a sample. Expiry between attempts does not add a trace line. No
+counted as a sample. A fetch timeout before the total deadline is reported as
+`fetch_timeout` and is not retried. Expiry between attempts does not add a trace line. No
 intermediate JSON is printed or saved, and stdout, the snapshot and exit
 status keep their usual meaning.
 

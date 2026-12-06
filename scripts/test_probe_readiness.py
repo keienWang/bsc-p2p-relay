@@ -619,8 +619,11 @@ class ProbeReadinessTest(unittest.TestCase):
             self.assertFalse((root / "backoff.json").exists())
 
             add(200, ready, lambda: time.sleep(0.45))
-            per_fetch = run("--fetch-deadline", "0.2", "--total-deadline", "2")
+            per_fetch = run("--fetch-deadline", "0.2", "--total-deadline", "2", "--trace-attempts",
+                            "--retry-connection-refused", "--retry-early-disconnect")
             self.assertEqual((per_fetch.returncode, per_fetch.stdout, paths), (1, "", ["/readyz"]))
+            self.assertRegex(per_fetch.stderr, r"readiness attempt 1/2: fetch_timeout elapsed_ms=[0-9]+\.[0-9]{3}")
+            self.assertNotIn("retrying", per_fetch.stderr)
             self.assertIn("fetch deadline exceeded", per_fetch.stderr)
             self.assertNotIn("total deadline exceeded", per_fetch.stderr)
 
