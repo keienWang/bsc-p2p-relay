@@ -74,7 +74,7 @@ Date: 2026-11-10. Source implementation: `82db9454e094a8eb0f9c0e993335ab11c2e2f5
 - `python3 scripts/smoke.py bin/bsc-relay`: process start, health, no-peer readiness 503, malformed submission 400, graceful SIGTERM, no persistent files in the process working directory. Both clean shutdown and forced HTTP drain checks require the owned relay to be running immediately before SIGTERM. An already exited child cannot pass by leaving the expected status or log behind.
 - Core Go statement coverage: **80.5%**. CLI Go coverage is 0%; process smoke is separate and is not counted by Go coverage instrumentation.
 - Ten-second bounded fuzz run: 497 executions, no failure. This short run is a smoke test of the fuzz harness, not exhaustive fuzzing.
-- Official library compatibility: BSC eth/68 status/upgrade handshake, transaction encodings, opt-out, malformed handshakes, matching request IDs, synthetic pre/post-Jenner fork IDs, loopback RLPx, and large-block connection survival.
+- Official library compatibility: BSC eth/68 status/upgrade handshake, transaction encodings, opt-out, malformed handshakes, matching request IDs, synthetic fork IDs at Jenner activation and one second on either side, loopback RLPx, and large-block connection survival.
 - Reconnection retry, full queue/cache handling, concurrent duplicates, TTL deadlines, late pooled-response resolution, and Host/Origin guards.
 
 Validation-only microbenchmarks on an Intel Xeon Platinum 8573C instance were approximately 53–55 microseconds per transaction for types 0/1/2 (1.5–1.7 KiB allocations). These measure decoding/signature checks, **not end-to-end broadcast throughput, latency, or production capacity**.

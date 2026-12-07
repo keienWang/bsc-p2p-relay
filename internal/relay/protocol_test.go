@@ -375,15 +375,18 @@ func TestOfficialBSC68SyntheticJennerForkHandshake(t *testing.T) {
 	activation := *n.chain.config.JennerTime
 	const syntheticNumber = uint64(100_000_000)
 	before := forkid.NewID(n.chain.config, n.chain.genesis, syntheticNumber, activation-1)
+	at := forkid.NewID(n.chain.config, n.chain.genesis, syntheticNumber, activation)
 	after := forkid.NewID(n.chain.config, n.chain.genesis, syntheticNumber, activation+1)
-	if before.Hash == after.Hash || before.Next != activation {
-		t.Fatal("fixture does not straddle Jenner fork")
+	if before.Hash == after.Hash || before.Next != activation || at != after {
+		t.Fatalf("unexpected Jenner fork IDs: before=%+v activation=%+v after=%+v", before, at, after)
 	}
 	for _, tc := range []struct {
 		name      string
 		timestamp uint64
 	}{
-		{"before_jenner", activation - 1}, {"after_jenner", activation + 1},
+		{"before_jenner", activation - 1},
+		{"at_jenner", activation},
+		{"after_jenner", activation + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			header := n.chain.genesis.Header()
