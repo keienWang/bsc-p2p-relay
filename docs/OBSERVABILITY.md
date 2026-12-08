@@ -520,6 +520,8 @@ Add `--ready-only` to `--output FILE` when a newly created file should indicate
 that the local readiness gate passed. Only exit `0` publishes the snapshot in
 this mode. Exit `3` still means a valid observation did not meet the peer
 threshold or consecutive-sample requirement, but it does not create the file.
+In this mode, stderr reports observed versus required ready peers for a
+single-sample gate, or the final streak for a consecutive-sample gate.
 Use a new filename for each check; a saved success does not prove current
 readiness.
 

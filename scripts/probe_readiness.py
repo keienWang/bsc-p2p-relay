@@ -241,6 +241,9 @@ def main(argv=None):
     if args.consecutive_ready > 1:
         print(f"readiness threshold not sustained: {consecutive}/{args.consecutive_ready} consecutive ready samples",
               file=sys.stderr)
+    elif args.ready_only:
+        print(f"readiness peer threshold not met: {result['ready_peers']}/{args.min_ready_peers} ready peers",
+              file=sys.stderr)
     return 3
 
 

@@ -481,8 +481,14 @@ class ProbeReadinessTest(unittest.TestCase):
                     path = root / name
                     if code == 0:
                         self.assertEqual(json.loads(path.read_bytes()), payload)
+                        self.assertEqual(observed.stderr, "")
                     else:
                         self.assertFalse(path.exists())
+                    if code == 3:
+                        minimum = 2 if extra else 1
+                        self.assertEqual(
+                            observed.stderr,
+                            f"readiness peer threshold not met: {payload['ready_peers']}/{minimum} ready peers\n")
             self.assertEqual(paths, ["/readyz"] * 4)
             paths.clear()
             previous = (root / "ready.json").read_bytes()
