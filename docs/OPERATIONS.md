@@ -53,7 +53,7 @@ use. This guide does not certify that a new binary has passed its release gates.
 
 ## Jenner: relay checks and full-node upgrades are separate
 
-BNB Chain schedules mainnet activation for **2026-12-08 02:30 UTC**
+BNB Chain scheduled mainnet activation for **2026-12-08 02:30 UTC**
 (Unix time `1796697000`). Its [operator FAQ](https://docs.bnbchain.org/faq/when-is-the-deadline-for-the-bsc-v182-mainnet-jenner-hardfork-upgrade/)
 directs mainnet BSC Geth operators to the
 [`v1.8.2-hotfix` release](https://github.com/bnb-chain/bsc/releases/tag/v1.8.2-hotfix).
@@ -61,8 +61,23 @@ That is the upstream full-node binary recommendation; the relay build and the
 optional official-txpool test module still pin BSC `v1.8.2`. Replacing a full
 node's binary does not update the relay's dependencies.
 
-The relay's synthetic eth/68 test exercises fork IDs on both sides of the pinned
-activation timestamp. It does not show that a live peer upgraded, that a
+In a read-only mainnet check on 2026-12-08, the
+[BNB Chain public RPC](https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/)
+and [PublicNode](https://bsc.publicnode.com/) agreed on this activation boundary:
+
+| Height | Header timestamp (UTC) | Block hash |
+| --- | --- | --- |
+| 138067019 | 02:29:59 | `0x4d95f5537e98a729a42d39500773a1b6e59f65fe4f74b945dde8f77eaff9cd86` |
+| 138067020 | 02:30:00 | `0xe280b301d79d69fa0d593f4c4af6f8bbbad5e5807952e684fc1ecdda8347c846` |
+
+The second header's `parentHash` matches the first hash. To reproduce, verify
+`eth_chainId` returns `0x38`, then query `eth_getBlockByNumber` at fixed tags
+`0x83abc4b` and `0x83abc4c` (pass `false` for full transaction objects).
+Compare hashes, not moving `latest` views. This is a chain reference only;
+RPC is not a relay dependency.
+
+The relay's synthetic eth/68 test exercises fork IDs before, at and after the
+pinned activation timestamp. It does not show that a live peer upgraded, that a
 handshake was observed after activation, or that a transaction was included. In
 an authorized check, record the exact relay revision, observed peer release
 (if independently known), and observation time. Keep any independently
