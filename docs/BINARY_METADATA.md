@@ -53,6 +53,25 @@ runtime JIT absence, vulnerability reachability, complete native source/license
 coverage, reproducible compilation, resolution of the known Prysm BLS cache
 issue, network interoperability, or production readiness.
 
+## Comparing candidate builds and accepting a release file
+
+The default hosted jobs for [`912d744c`](https://github.com/keienWang/bsc-p2p-relay/actions/runs/48015292006/job/147302771981)
+and [`485fb8f4`](https://github.com/keienWang/bsc-p2p-relay/actions/runs/48126392902/job/147690415836)
+recorded the same Linux amd64 file size (50,990,064 bytes) and SHA-256
+`08ea414942fea19a79667427e2a440392bb5b621c297b1b72700eca6ebf6225f`
+before and after metadata collection. Both jobs used Go 1.26.11 and the same
+hosted runner image revision. There was no downloadable executable in the
+second run. This is matching log evidence under those build conditions,
+not a statement about other platforms or a released file.
+
+For delivery, compute the SHA-256 and size of the **actual file being handed
+off**, and retain its source commit and tree, build arguments, Go/C toolchain and
+runner or image identity, and linked checks. Run metadata collection and smoke
+checks against that same file. If another build produces a different digest,
+keep the records separate. Compare toolchain, cgo/linker inputs, and build image
+before interpreting the mismatch; passing smoke tests does not make the
+different files interchangeable.
+
 ## Local contract checks
 
 `python3 -m unittest discover -s scripts -p 'test_binary_metadata.py'` uses
