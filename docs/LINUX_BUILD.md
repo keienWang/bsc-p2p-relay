@@ -33,7 +33,7 @@ or ELF guarantee. A direct `go build` is an unchecked developer bypass.
 
 The supported lane is deliberately narrow:
 
-- Native host **and** target Linux/amd64, Go **1.26.11**, CGO=1, GOAMD64=v1,
+- Native host **and** target Linux/amd64, Go **1.26.12**, CGO=1, GOAMD64=v1,
   and no GOEXPERIMENT. Newer toolchains require a separately reviewed lane update.
 - Default CGO flags (`-O2 -g`, empty CPPFLAGS); compiler/archiver commands have
   one executable argument, without wrapper arguments. Tool paths, hashes and
@@ -72,7 +72,7 @@ identity/hash is checked again before installation or a successful test receipt.
 without execute permission and no writable/executable LOAD segment. Missing,
 duplicate, unsupported or truncated ELF information fails closed. The binary
 must be regular and non-symlink, and its identity/hash must remain stable through
-metadata checks. Go buildinfo must match the trimmed relay contract; Go 1.26.11
+metadata checks. Go buildinfo must match the trimmed relay contract; Go 1.26.12
 intentionally omits `-ldflags` under `-trimpath`. Exact build argv, source
 commit/tree/status, SHA-256, byte count, build ID and ELF metadata provide the
 recorded evidence, not an embedded linker-flag claim or reproducibility proof.

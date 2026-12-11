@@ -161,9 +161,9 @@ def tool_version(runner, label, args):
 
 
 def validate_buildinfo(text, binary, *, trimpath):
-    """Check observable Go 1.26.11 settings, not flags deliberately omitted by Go."""
+    """Check observable Go 1.26.12 settings, not flags deliberately omitted by Go."""
     lines = text.splitlines()
-    require(lines and lines[0] == f'{binary}: go1.26.11', 'buildinfo: wrong artifact or Go version')
+    require(lines and lines[0] == f'{binary}: go1.26.12', 'buildinfo: wrong artifact or Go version')
     expected_path = 'github.com/keienWang/bsc-p2p-relay/' + (
         'cmd/bsc-relay' if trimpath else 'internal/nativecompat.test')
     paths = [line[len('\tpath\t'):] for line in lines if line.startswith('\tpath\t')]
@@ -236,7 +236,7 @@ def experiment(runner, work):
     require(not runner.run('untracked-before', ['git', 'ls-files', '--others', '--exclude-standard']).strip(), 'untracked files before experiment')
     runner.run('go-version', ['go', 'version'])
     environment = json.loads(runner.run('go-environment', ['go', 'env', '-json', *ENV_KEYS]))
-    for key, value in {'GOVERSION': 'go1.26.11', 'GOOS': 'linux', 'GOARCH': 'amd64',
+    for key, value in {'GOVERSION': 'go1.26.12', 'GOOS': 'linux', 'GOARCH': 'amd64',
                        'GOHOSTOS': 'linux', 'GOHOSTARCH': 'amd64', 'CGO_ENABLED': '1'}.items():
         require(environment.get(key) == value, f'unsupported {key}: {environment.get(key)}')
     for key in ENV_KEYS:

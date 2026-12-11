@@ -17,7 +17,7 @@ from test_harness_noexecstack import buildinfo
 
 def environment():
     env = dict.fromkeys(build.KEYS, '')
-    env.update(GOVERSION='go1.26.11', GOTOOLCHAIN='local', GOOS='linux', GOARCH='amd64', GOHOSTOS='linux',
+    env.update(GOVERSION='go1.26.12', GOTOOLCHAIN='local', GOOS='linux', GOARCH='amd64', GOHOSTOS='linux',
                GOHOSTARCH='amd64', CGO_ENABLED='1', GOAMD64='v1', CC='gcc', CXX='g++', AR='ar',
                GOENV='/fake/go/env', GOWORK='', GOROOT='/fake/go', GOPATH='/fake/path',
                GOCACHE='/fake/cache', GOMODCACHE='/fake/modules')

@@ -70,10 +70,10 @@ def validate_goflags(value, *, official):
 
 
 def qualify(runner, environment, *, official=False):
-    expected = {'GOVERSION': 'go1.26.11', 'GOTOOLCHAIN': 'local', 'GOOS': 'linux', 'GOARCH': 'amd64',
+    expected = {'GOVERSION': 'go1.26.12', 'GOTOOLCHAIN': 'local', 'GOOS': 'linux', 'GOARCH': 'amd64',
                 'GOHOSTOS': 'linux', 'GOHOSTARCH': 'amd64', 'CGO_ENABLED': '1', 'GOAMD64': 'v1', 'GOEXPERIMENT': ''}
     for key, value in expected.items():
-        require(environment[key] == value, f'unsupported {key}: {environment[key]!r}; qualified lane is native Go 1.26.11 Linux/amd64 CGO=1 GOAMD64=v1')
+        require(environment[key] == value, f'unsupported {key}: {environment[key]!r}; qualified lane is native Go 1.26.12 Linux/amd64 CGO=1 GOAMD64=v1')
     require(environment['GOWORK'] in ('', 'off'), 'active Go workspace is not supported')
     validate_goflags(environment['GOFLAGS'], official=official)
     for key in ('CGO_CFLAGS', 'CGO_CXXFLAGS', 'CGO_FFLAGS', 'CGO_LDFLAGS'):
@@ -136,7 +136,7 @@ def source_identity(runner):
 
 def official_buildinfo(text, binary):
     lines = text.splitlines()
-    require(lines and lines[0] == f'{binary}: go1.26.11', 'official buildinfo: wrong artifact or version')
+    require(lines and lines[0] == f'{binary}: go1.26.12', 'official buildinfo: wrong artifact or version')
     require([line for line in lines if line.startswith('\tpath\t')] ==
             ['\tpath\tgithub.com/keienWang/bsc-p2p-relay/internal/relay.test'], 'official buildinfo: wrong package')
     settings = {}

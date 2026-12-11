@@ -22,7 +22,7 @@ def buildinfo(binary, *, trimpath):
     settings = ['-buildmode=exe', '-compiler=gc', 'CGO_ENABLED=1', 'GOOS=linux', 'GOARCH=amd64', 'GOAMD64=v1']
     settings += ['-trimpath=true'] if trimpath else ['-ldflags=' + candidate.LINK_POLICY, '-race=true', '-tags=noexecstack',
                   'CGO_CFLAGS="-O2 -g"', 'CGO_CPPFLAGS=', 'CGO_CXXFLAGS="-O2 -g"', 'CGO_LDFLAGS="-O2 -g"']
-    return f'{binary}: go1.26.11\n\tpath\tgithub.com/keienWang/bsc-p2p-relay/{path}\n' + ''.join(
+    return f'{binary}: go1.26.12\n\tpath\tgithub.com/keienWang/bsc-p2p-relay/{path}\n' + ''.join(
         '\tbuild\t' + setting + '\n' for setting in settings)
 
 
@@ -49,7 +49,7 @@ class FakeRunner(candidate.Runner):
         if label in ('untracked-before', 'untracked-after'): return self.untracked
         if label == 'go-environment':
             env = dict.fromkeys(candidate.ENV_KEYS, '')
-            env.update(GOVERSION='go1.26.11', GOOS='linux', GOARCH='amd64', GOHOSTOS='linux',
+            env.update(GOVERSION='go1.26.12', GOOS='linux', GOARCH='amd64', GOHOSTOS='linux',
                        GOHOSTARCH='amd64', CGO_ENABLED='1', CC='gcc', CXX='g++', AR='ar')
             return json.dumps(env)
         if label == 'cc-selected-linker': return '/fake/ld\n'
@@ -124,8 +124,8 @@ class HarnessNoexecstackTest(unittest.TestCase):
 
     def test_buildinfo_identity_settings_and_trimpath_must_match(self):
         text = buildinfo('relay', trimpath=True)
-        invalid = [text.replace('relay: go1.26.11', 'other: go1.26.11'),
-                   text.replace('go1.26.11', 'go1.26.10'), text.replace('cmd/bsc-relay', 'other'),
+        invalid = [text.replace('relay: go1.26.12', 'other: go1.26.12'),
+                   text.replace('go1.26.12', 'go1.26.11'), text.replace('cmd/bsc-relay', 'other'),
                    text.replace('\tpath\t', '\tignored\t'), text + '\tpath\tduplicate\n',
                    text.replace('\tbuild\t-compiler=gc\n', ''), text.replace('CGO_ENABLED=1', 'CGO_ENABLED=0'), text.replace('CGO_ENABLED=1', 'CGO_ENABLED='),
                    text.replace('GOARCH=amd64', 'GOARCH=arm64'), text.replace('GOOS=linux', 'GOOS=darwin'),
@@ -327,7 +327,7 @@ class HarnessNoexecstackTest(unittest.TestCase):
         job, scanner = rest.split('  scanner_synthetic:\n', 1)
         self.assertIn('python3 scripts/linux_build.py build-linux-amd64 --output bsc-relay', old)
         self.assertNotIn(candidate.LINK_POLICY, old)
-        for text in ('runs-on: ubuntu-24.04', 'timeout-minutes: 15', "go-version: '1.26.11'",
+        for text in ('runs-on: ubuntu-24.04', 'timeout-minutes: 15', "go-version: '1.26.12'",
                      "test_*noexecstack*.py", 'timeout-minutes: 3', 'run: go mod download',
                      'timeout-minutes: 12', 'run: bash scripts/run_noexecstack_candidate.sh'):
             self.assertIn(text, job)

@@ -11,12 +11,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
       - name: Verify the security-patched toolchain
         run: |
           go version
-          test "$(go env GOVERSION)" = go1.26.11
+          test "$(go env GOVERSION)" = go1.26.12
       - name: Check runbook and statistics documentation
         run: make check-docs
       - run: go mod download
@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: |
             go.sum
@@ -57,7 +57,7 @@ jobs:
       - name: Verify the security-patched toolchain
         run: |
           go version
-          test "$(go env GOVERSION)" = go1.26.11
+          test "$(go env GOVERSION)" = go1.26.12
       - name: Check the tagged dependency boundary
         run: python3 scripts/check_runtime_dependencies.py
       - name: Vet the tagged relay
@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           # Separate race-worker cache from the default job's immutable key.
           # Cache misses still take the full bounded preparation/build path.
@@ -99,7 +99,7 @@ jobs:
       - name: Verify the security-patched toolchain
         run: |
           go version
-          test "$(go env GOVERSION)" = go1.26.11
+          test "$(go env GOVERSION)" = go1.26.12
       - name: Download the pinned modules
         run: go mod download
       - name: Reproduce the pinned synthetic canonical fixture
@@ -139,7 +139,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
       - name: Check ELF policy and harness contracts without Go execution
         run: python3 -m unittest discover -s scripts -p 'test_*noexecstack*.py'
