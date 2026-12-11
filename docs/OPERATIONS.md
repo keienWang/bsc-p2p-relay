@@ -54,12 +54,14 @@ use. This guide does not certify that a new binary has passed its release gates.
 ## Jenner: relay checks and full-node upgrades are separate
 
 BNB Chain scheduled mainnet activation for **2026-12-08 02:30 UTC**
-(Unix time `1796697000`). Its [operator FAQ](https://docs.bnbchain.org/faq/when-is-the-deadline-for-the-bsc-v182-mainnet-jenner-hardfork-upgrade/)
-directs mainnet BSC Geth operators to the
-[`v1.8.2-hotfix` release](https://github.com/bnb-chain/bsc/releases/tag/v1.8.2-hotfix).
-That is the upstream full-node binary recommendation; the relay build and the
-optional official-txpool test module still pin BSC `v1.8.2`. Replacing a full
-node's binary does not update the relay's dependencies.
+(Unix time `1796697000`). Mainnet Geth operators must run a Jenner-compatible
+version; compatibility was introduced in
+[`v1.8.2`](https://github.com/bnb-chain/bsc/releases/tag/v1.8.2).
+The [operator FAQ](https://docs.bnbchain.org/faq/is-bsc-v182-hotfix-mandatory-and-how-should-i-assess-upgrade-urgency/)
+recommends [`v1.8.2-hotfix`](https://github.com/bnb-chain/bsc/releases/tag/v1.8.2-hotfix),
+especially for public P2P nodes, but does not set it as a separate minimum for
+every node. The relay build and optional official-txpool test module still pin
+BSC `v1.8.2`; replacing a full-node binary does not update those dependencies.
 
 In a read-only mainnet check on 2026-12-08, the
 [BNB Chain public RPC](https://docs.bnbchain.org/bnb-smart-chain/developers/json_rpc/json-rpc-endpoint/)
