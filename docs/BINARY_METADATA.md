@@ -64,6 +64,23 @@ hosted runner image revision. There was no downloadable executable in the
 second run. This is matching log evidence under those build conditions,
 not a statement about other platforms or a released file.
 
+### Go 1.26.12: hosted and independent build records are not interchangeable
+
+The [default hosted job for `588bae4`](https://github.com/keienWang/bsc-p2p-relay/actions/runs/48726863497/job/149786369529)
+and a separate Debian 13 Linux/amd64 build used the checked build entry at
+commit `588bae4635fed9bf47bce5de374c780b8b6a76a5`,
+tree `473310c8cc3507d34ed2106ad1c737c989aa6112`. Both inspected files
+had a GNU_STACK of RW and LOAD flags R / RE / R / RW, but the file bytes differ:
+
+| Build context | Bytes | SHA-256 |
+| --- | ---: | --- |
+| GitHub-hosted default test job | 51,020,448 | `414aef9994b100f35fa0c5483068150af07c46f58f5e348e4aff95771b1bface` |
+| Independent Debian 13 verification | 50,998,048 | `2d2d9e401af39784f1ffad6e4a02ba3dcd1381e8d2abcab55fc0cac9e1f3b3e1` |
+
+Use the digest from the matching build context when validating a file. These
+results do not establish why the builds differ, cross-environment
+reproducibility, or the identity of a downloadable release artifact.
+
 For delivery, compute the SHA-256 and size of the **actual file being handed
 off**, and retain its source commit and tree, build arguments, Go/C toolchain and
 runner or image identity, and linked checks. Run metadata collection and smoke

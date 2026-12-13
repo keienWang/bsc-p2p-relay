@@ -29,7 +29,7 @@ Status: **NOT PRODUCTION READY**. This is a Stage 1 broadcast-core prototype. Th
 
 Prepared evidence includes the [targeted Herumi archive source and notice appendix](native-herumi/README.md) and a [no-transaction connection plan](native-herumi/NO_TRANSACTION_CONNECTION_PLAN.md). These are partial preparation, not completion of the gates above or authorization to run a network experiment.
 
-[Read-only binary metadata collection](BINARY_METADATA.md) binds future ELF observations to the exact built file. Historical Go 1.26.10 properties do not establish the current Go 1.26.11 executable's properties, and metadata collection alone does not complete a production gate.
+[Read-only binary metadata collection](BINARY_METADATA.md) binds future ELF observations to the exact built file. Historical Go 1.26.10 and 1.26.11 records do not establish the properties of a newer file. The Go 1.26.12 hosted and independent builds also have distinct digests despite both passing the inspected ELF policy. Metadata collection alone does not complete a production gate.
 
 The [Linux/amd64 build policy](LINUX_BUILD.md) integrates the checked linker policy
 into the recommended build path. Its default artifact and alternate official-txpool
