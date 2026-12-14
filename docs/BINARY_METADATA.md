@@ -77,6 +77,12 @@ had a GNU_STACK of RW and LOAD flags R / RE / R / RW, but the file bytes differ:
 | GitHub-hosted default test job | 51,020,448 | `414aef9994b100f35fa0c5483068150af07c46f58f5e348e4aff95771b1bface` |
 | Independent Debian 13 verification | 50,998,048 | `2d2d9e401af39784f1ffad6e4a02ba3dcd1381e8d2abcab55fc0cac9e1f3b3e1` |
 
+The checked build logs also record different native toolchains: the hosted
+build used Ubuntu GCC 15.2.0 and GNU ld 2.46; the independent Debian build used
+Debian GCC 14.2.0 and GNU ld 2.44. These are observed differences, not proof
+that either tool explains the digest mismatch. Start a byte-for-byte comparison
+with the same build image and native tools, not just the same Go version.
+
 Use the digest from the matching build context when validating a file. These
 results do not establish why the builds differ, cross-environment
 reproducibility, or the identity of a downloadable release artifact.
