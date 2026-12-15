@@ -3,6 +3,34 @@
 Results are specific to the source and scope stated in each record. Historical
 failures or passes below are not claims about an untested later commit.
 
+## Verify hosted CI for an exact candidate
+
+A green badge for the default branch or a previous commit does not verify a
+candidate. If a filtered run list is empty, check the repository's Actions
+page for the push run and open its summary. Match the full source SHA, event,
+and workflow. Treat a run you cannot find or match as unverified, not failed.
+
+For example, run [49355841997](https://github.com/keienWang/bsc-p2p-relay/actions/runs/49355841997)
+verified candidate `10ce55c6c2a3d61b97328cbcabc229299de8f611`. With
+`curl` and `jq`, the following checks the run record directly. Replace both
+values for a different candidate.
+
+```sh
+sha=10ce55c6c2a3d61b97328cbcabc229299de8f611
+run_id=49355841997
+run_json=$(curl -fsS --max-time 20 \
+  "https://api.github.com/repos/keienWang/bsc-p2p-relay/actions/runs/$run_id") &&
+printf '%s\n' "$run_json" | jq -e --arg sha "$sha" '
+  .head_sha == $sha and .event == "push" and
+  .path == ".github/workflows/ci.yml" and
+  .status == "completed" and .conclusion == "success"
+'
+```
+
+Then open the same run's jobs list and check that each job required for the
+intended scope ran and passed. A successful run record by itself does not
+verify a skipped job, a release artifact, or that the candidate is on main.
+
 ## Repeated static-peer redial over loopback
 
 The hosted default job runs this tagged race test as a separate step. To
