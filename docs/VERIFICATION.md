@@ -31,6 +31,28 @@ Then open the same run's jobs list and check that each job required for the
 intended scope ran and passed. A successful run record by itself does not
 verify a skipped job, a release artifact, or that the candidate is on main.
 
+
+### Record the attempt if a workflow is rerun
+
+GitHub keeps the same run ID when jobs are rerun. Record the `run_attempt`
+from the run record, and use the
+[attempt-specific jobs endpoint](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+rather than a list combining attempts. For the same `run_id` and `run_json`
+from above:
+
+```sh
+attempt=$(printf '%s\n' "$run_json" | jq -er '.run_attempt | select(type == "number" and . >= 1 and . == floor)') &&
+curl -fsS --max-time 20 \
+  "https://api.github.com/repos/keienWang/bsc-p2p-relay/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100"
+```
+
+In the returned list, check the required names and their conclusions. A
+partial rerun may not execute all required jobs. If a job is missing from
+this attempt, don't report it as having run or passed in this attempt:
+record any earlier pass with its own attempt number, separately. If the
+attempt-specific list cannot be verified, leave attempt-level coverage
+unverified rather than marking it failed.
+
 ## Repeated static-peer redial over loopback
 
 The hosted default job runs this tagged race test as a separate step. To
